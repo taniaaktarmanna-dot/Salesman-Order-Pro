@@ -1863,4 +1863,5 @@ def main(page: ft.Page):
         page.update()
 
 if __name__ == "__main__":
-    ft.app(main)
+    ft.run(main)
+
