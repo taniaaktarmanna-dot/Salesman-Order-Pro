@@ -1,11 +1,10 @@
 [project]
 name = "salesman-order-app"
-version = "8.3.0"
+version = "8.3.1"
 description = "Salesman Order App Pro"
-readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
-    "flet>=0.25.0"
+    "flet==0.25.2"
 ]
 
 [tool.flet]
@@ -17,6 +16,5 @@ copyright = "Copyright (C) 2026"
 [tool.flet.android]
 permissions = [
     "android.permission.READ_EXTERNAL_STORAGE",
-    "android.permission.WRITE_EXTERNAL_STORAGE",
-    "android.permission.MANAGE_EXTERNAL_STORAGE"
+    "android.permission.WRITE_EXTERNAL_STORAGE"
 ]

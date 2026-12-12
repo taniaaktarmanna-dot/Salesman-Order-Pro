@@ -3,6 +3,7 @@ import sqlite3
 import shutil
 import os
 import subprocess
+import traceback
 from datetime import datetime
 
 # --- Color Palettes (Light & Eye-Comfort Dark) ---
@@ -43,7 +44,6 @@ class SalesmanOrderAppPro:
         self.page.title = "Salesman Order App Pro v8.3"
         self.page.padding = 0
         self.page.spacing = 0
-        self.page.scroll = ft.ScrollMode.AUTO
 
         self.is_dark_mode = False
         self.theme = LIGHT_THEME
@@ -78,7 +78,12 @@ class SalesmanOrderAppPro:
         self.is_dark_mode = not self.is_dark_mode
         self.apply_theme()
         self.show_home_screen()
+
     def get_db_path(self):
+        storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
+        if storage_dir:
+            os.makedirs(storage_dir, exist_ok=True)
+            return os.path.join(storage_dir, "salesman_orders.db")
         return "salesman_orders.db"
 
     def init_db(self):
@@ -165,7 +170,6 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
-
     # --- Clipboard & Bluetooth Thermal Printer ---
     def copy_to_clipboard(self, text, msg="Copied to clipboard!"):
         self.page.set_clipboard(text)
@@ -178,7 +182,7 @@ class SalesmanOrderAppPro:
         try:
             os.makedirs(print_dir, exist_ok=True)
         except Exception:
-            print_dir = os.getcwd()
+            print_dir = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
 
         file_path = os.path.join(print_dir, "latest_print_receipt.txt")
         try:
@@ -187,32 +191,10 @@ class SalesmanOrderAppPro:
         except Exception:
             pass
 
-        launched = False
-        try:
-            subprocess.Popen(
-                [
-                    "am",
-                    "start",
-                    "-a",
-                    "android.intent.action.SEND",
-                    "-t",
-                    "text/plain",
-                    "--es",
-                    "android.intent.extra.TEXT",
-                    receipt_text,
-                ],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            launched = True
-        except Exception:
-            pass
-
-        if not launched:
-            self.show_info_dialog(
-                title,
-                "Receipt copied & saved in Download/Salesman_Print! Open RawBT / Printer app to print.",
-            )
+        self.show_info_dialog(
+            title,
+            "Receipt copied to clipboard! Open your Bluetooth Printer app (like RawBT) and Paste to print.",
+        )
 
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
@@ -284,18 +266,20 @@ class SalesmanOrderAppPro:
         dp.open = True
         self.page.update()
 
-
     # --- Navigation & Layout ---
     def setup_layout(self):
         self.page.add(
-            ft.Column(
-                controls=[
-                    self.nav_bar,
-                    self.frozen_top,
-                    self.body_area,
-                ],
-                spacing=0,
+            ft.SafeArea(
                 expand=True,
+                content=ft.Column(
+                    controls=[
+                        self.nav_bar,
+                        self.frozen_top,
+                        self.body_area,
+                    ],
+                    spacing=0,
+                    expand=True,
+                ),
             )
         )
 
@@ -529,13 +513,12 @@ class SalesmanOrderAppPro:
         self.page.update()
 
 
-
     # --- BACKUP & RESTORE SCREEN ---
     def _get_backup_dir(self):
         candidates = [
             "/storage/emulated/0/Download/Salesman_Backup",
             os.path.expanduser("~/storage/downloads/Salesman_Backup"),
-            os.path.join(os.getcwd(), "Salesman_Backup"),
+            os.path.join(os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd(), "Salesman_Backup"),
         ]
         for path in candidates:
             try:
@@ -658,6 +641,8 @@ class SalesmanOrderAppPro:
                 )
 
         self.page.update()
+
+
 
     # --- MANAGE SHOPS SCREEN ---
     def show_manage_shops_screen(self, e=None):
@@ -784,6 +769,8 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
+
+
 
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
@@ -961,6 +948,7 @@ class SalesmanOrderAppPro:
             self.show_manage_products_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
+
 
 
     # --- 2. ORDER SCREEN & SHOP SELECTOR ---
@@ -1159,6 +1147,9 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
+
+
+
 
     def show_category_products_page(self, category_name):
         self.clear_body()
@@ -1388,7 +1379,6 @@ class SalesmanOrderAppPro:
             self.show_orders_list_screen()
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-
     # --- 3. ORDERS LIST SCREEN ---
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -1700,7 +1690,6 @@ class SalesmanOrderAppPro:
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
 
-
     # --- 4. SUMMARY SCREEN ---
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
@@ -1857,10 +1846,21 @@ class SalesmanOrderAppPro:
 
         self.page.update()
 
-
 def main(page: ft.Page):
-    SalesmanOrderAppPro(page)
-
+    try:
+        SalesmanOrderAppPro(page)
+    except Exception:
+        page.bgcolor = "#FFFFFF"
+        page.add(
+            ft.Column(
+                scroll=ft.ScrollMode.AUTO,
+                controls=[
+                    ft.Text("App Error:", color="red", size=18, weight=ft.FontWeight.BOLD),
+                    ft.Text(traceback.format_exc(), color="black", size=12, selectable=True),
+                ],
+            )
+        )
+        page.update()
 
 if __name__ == "__main__":
-    ft.app(target=main)
+    ft.app(main)
