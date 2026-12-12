@@ -1,4 +1,7 @@
 import flet as ft
+ft.padding = ft.Padding
+ft.margin = ft.Margin
+
 import sqlite3
 import shutil
 import os
@@ -1864,4 +1867,3 @@ def main(page: ft.Page):
 
 if __name__ == "__main__":
     ft.run(main)
-
