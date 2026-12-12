@@ -1,6 +1,8 @@
 import flet as ft
 ft.padding = ft.Padding
 ft.margin = ft.Margin
+ft.border = ft.Border
+ft.border_radius = ft.BorderRadius
 
 import sqlite3
 import shutil
