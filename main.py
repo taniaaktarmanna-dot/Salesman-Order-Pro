@@ -1,4 +1,9 @@
 import flet as ft
+import sqlite3
+import shutil
+import os
+import traceback
+from datetime import datetime
 
 ft.padding = ft.Padding
 ft.margin = ft.Margin
@@ -19,13 +24,6 @@ if not hasattr(ft, "ElevatedButton"):
                 kwargs["content"] = text
             super().__init__(**kwargs)
     ft.ElevatedButton = _ElevatedButtonCompat
-
-import sqlite3
-import shutil
-import os
-import subprocess
-import traceback
-from datetime import datetime
 
 # --- Color Palettes (Light & Eye-Comfort Dark) ---
 LIGHT_THEME = {
@@ -191,13 +189,64 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
-    # --- Clipboard & Bluetooth Thermal Printer ---
+
+    # --- Safe Clipboard & Bluetooth Thermal Printer ---
+    def _try_native_clipboard(self, text):
+        try:
+            if hasattr(self.page, "set_clipboard"):
+                self.page.set_clipboard(text)
+                return True
+        except Exception:
+            pass
+        try:
+            if hasattr(ft, "Clipboard"):
+                cb = ft.Clipboard()
+                self.page.overlay.append(cb)
+                self.page.update()
+                cb.set(text)
+                return True
+        except Exception:
+            pass
+        return False
+
+    def show_copy_text_dialog(self, title, text):
+        def close_dlg(e):
+            dlg.open = False
+            self.page.update()
+
+        tf = ft.TextField(
+            value=text,
+            multiline=True,
+            read_only=True,
+            min_lines=6,
+            max_lines=12,
+            text_size=12,
+        )
+        dlg = ft.AlertDialog(
+            title=ft.Text(title, weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                width=300,
+                spacing=6,
+                controls=[
+                    ft.Text("Select all & Copy from below:", size=12, color=self.theme["TEXT_MUTED"]),
+                    tf,
+                ],
+            ),
+            actions=[ft.TextButton("Close", on_click=close_dlg)],
+        )
+        self.page.overlay.append(dlg)
+        dlg.open = True
+        self.page.update()
+
     def copy_to_clipboard(self, text, msg="Copied to clipboard!"):
-        self.page.set_clipboard(text)
-        self.show_snack(msg)
+        if self._try_native_clipboard(text):
+            self.show_snack(msg)
+        else:
+            self.show_copy_text_dialog("Copy Text", text)
 
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
-        self.page.set_clipboard(receipt_text)
+        copied = self._try_native_clipboard(receipt_text)
 
         print_dir = "/storage/emulated/0/Download/Salesman_Print"
         try:
@@ -212,10 +261,13 @@ class SalesmanOrderAppPro:
         except Exception:
             pass
 
-        self.show_info_dialog(
-            title,
-            "Receipt copied to clipboard! Open your Bluetooth Printer app (like RawBT) and Paste to print.",
-        )
+        if copied:
+            self.show_info_dialog(
+                title,
+                "Receipt copied to clipboard! Open your Bluetooth Printer app (like RawBT) and Paste to print.",
+            )
+        else:
+            self.show_copy_text_dialog(f"{title} (Copy for RawBT)", receipt_text)
 
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
@@ -274,18 +326,45 @@ class SalesmanOrderAppPro:
         except ValueError:
             dt = datetime.now()
 
-        def on_change(e):
-            if e.control.value:
-                chosen = e.control.value.strftime("%Y-%m-%d")
-                on_select_callback(chosen)
+        try:
+            def on_change(e):
+                if e.control.value:
+                    chosen = e.control.value.strftime("%Y-%m-%d")
+                    on_select_callback(chosen)
 
-        dp = ft.DatePicker(
-            value=dt,
-            on_change=on_change,
-        )
-        self.page.overlay.append(dp)
-        dp.open = True
-        self.page.update()
+            dp = ft.DatePicker(value=dt, on_change=on_change)
+            self.page.overlay.append(dp)
+            dp.open = True
+            self.page.update()
+        except Exception:
+            date_tf = ft.TextField(label="Date (YYYY-MM-DD)", value=current_date_str, text_size=14)
+
+            def apply_date(ev):
+                val = date_tf.value.strip()
+                try:
+                    datetime.strptime(val, "%Y-%m-%d")
+                    dlg.open = False
+                    self.page.update()
+                    on_select_callback(val)
+                except ValueError:
+                    self.show_snack("Invalid format! Use YYYY-MM-DD", is_error=True)
+
+            def close_dlg(ev):
+                dlg.open = False
+                self.page.update()
+
+            dlg = ft.AlertDialog(
+                title=ft.Text("Select Date", weight=ft.FontWeight.BOLD),
+                content=date_tf,
+                actions=[
+                    ft.TextButton("Cancel", on_click=close_dlg),
+                    ft.ElevatedButton("OK", bgcolor=self.theme["ACCENT"], color="white", on_click=apply_date),
+                ],
+            )
+            self.page.overlay.append(dlg)
+            dlg.open = True
+            self.page.update()
+
 
     # --- Navigation & Layout ---
     def setup_layout(self):
@@ -333,7 +412,6 @@ class SalesmanOrderAppPro:
     def clear_body(self):
         self.frozen_top.controls.clear()
         self.body_area.controls.clear()
-
 
     # --- 1. HOME SCREEN ---
     def show_home_screen(self, e=None):
@@ -434,6 +512,7 @@ class SalesmanOrderAppPro:
             ),
         )
 
+
         # Quick Highlights
         self.cursor.execute(
             "SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1",
@@ -533,8 +612,7 @@ class SalesmanOrderAppPro:
         self.body_area.controls.extend([hdr, stats_grid, highlights_card, actions_col, clock_card])
         self.page.update()
 
-
-    # --- BACKUP & RESTORE SCREEN ---
+    # --- BACKUP & RESTORE SCREEN (No FilePicker Crash) ---
     def _get_backup_dir(self):
         candidates = [
             "/storage/emulated/0/Download/Salesman_Backup",
@@ -571,19 +649,16 @@ class SalesmanOrderAppPro:
         def create_backup(ev):
             try:
                 self.conn.commit()
-                stamp = datetime.now().strftime("%Y-%m-%d_%H-%M")
+                stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
                 dest = os.path.join(backup_dir, f"salesman_backup_{stamp}.db")
                 shutil.copy2(self.get_db_path(), dest)
-                self.show_snack("Saved in Download/Salesman_Backup!")
+                self.show_snack("Backup saved successfully!")
                 self.show_backup_screen()
             except Exception as ex:
                 self.show_info_dialog("Backup Error", f"Failed: {ex}")
 
-        def on_file_picked(ev: ft.FilePickerResultEvent):
-            if not ev.files:
-                return
-            file_path = ev.files[0].path
-
+        def restore_from_file(fname):
+            file_path = os.path.join(backup_dir, fname)
             def do_restore():
                 try:
                     self.conn.close()
@@ -595,10 +670,7 @@ class SalesmanOrderAppPro:
                     self.init_db()
                     self.show_info_dialog("Restore Error", f"Failed: {ex}")
 
-            self.show_confirm_dialog("Confirm Restore", "Replace current data with this backup?", do_restore)
-
-        file_picker = ft.FilePicker(on_result=on_file_picked)
-        self.page.overlay.append(file_picker)
+            self.show_confirm_dialog("Confirm Restore", f"Replace current data with '{fname}'?", do_restore)
 
         info_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=8),
@@ -618,20 +690,13 @@ class SalesmanOrderAppPro:
                         width=400,
                         on_click=create_backup,
                     ),
-                    ft.ElevatedButton(
-                        "Restore from Backup File",
-                        bgcolor=self.theme["SECONDARY"],
-                        color="white",
-                        width=400,
-                        on_click=lambda _: file_picker.pick_files(allowed_extensions=["db"]),
-                    ),
                 ],
             ),
         )
 
         recent_hdr = ft.Container(
             padding=ft.padding.only(left=15, top=8, bottom=4),
-            content=ft.Text("Recent Backups", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+            content=ft.Text("Available Backups (Tap Restore)", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
         )
 
         self.body_area.controls.extend([back_btn, title_txt, info_card, recent_hdr])
@@ -649,23 +714,78 @@ class SalesmanOrderAppPro:
                 )
             )
         else:
-            for fname in files[:8]:
+            for fname in files[:15]:
                 self.body_area.controls.append(
                     ft.Container(
-                        margin=ft.margin.symmetric(horizontal=15, vertical=2),
+                        margin=ft.margin.symmetric(horizontal=15, vertical=3),
                         padding=10,
                         bgcolor=self.theme["CARD_BG"],
                         border=ft.border.all(1, self.theme["BORDER_COLOR"]),
                         border_radius=6,
-                        content=ft.Text(fname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(fname, size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                                ft.ElevatedButton(
+                                    "Restore",
+                                    bgcolor=self.theme["SECONDARY"],
+                                    color="white",
+                                    on_click=lambda e, fn=fname: restore_from_file(fn),
+                                ),
+                            ],
+                        ),
                     )
                 )
 
         self.page.update()
 
 
+    # --- MANAGE SHOPS SCREEN (With Edit Option) ---
+    def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr):
+        e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
+        e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
+        e_addr = ft.TextField(label="Shop Address", value=cur_addr or "", text_size=14)
 
-    # --- MANAGE SHOPS SCREEN ---
+        def save_changes(ev):
+            n_name = e_name.value.strip()
+            n_phone = e_phone.value.strip()
+            n_addr = e_addr.value.strip()
+            if not n_name:
+                self.show_snack("Please enter Shop Name!", is_error=True)
+                return
+            try:
+                self.cursor.execute(
+                    "UPDATE shops SET name=?, phone=?, address=? WHERE id=?",
+                    (n_name, n_phone, n_addr, sid),
+                )
+                self.conn.commit()
+                dlg.open = False
+                self.page.update()
+                self.show_snack("Shop updated successfully!")
+                self.show_manage_shops_screen()
+            except sqlite3.IntegrityError:
+                self.show_snack("This shop name already exists!", is_error=True)
+
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        dlg = ft.AlertDialog(
+            title=ft.Text("Edit Shop", weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                spacing=10,
+                controls=[e_name, e_phone, e_addr],
+            ),
+            actions=[
+                ft.TextButton("Cancel", on_click=close_dlg),
+                ft.ElevatedButton("Update", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes),
+            ],
+        )
+        self.page.overlay.append(dlg)
+        dlg.open = True
+        self.page.update()
+
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -770,11 +890,23 @@ class SalesmanOrderAppPro:
                                     ft.Text(f"{phone or 'No phone'} | {addr or 'No address'}", size=11, color=self.theme["TEXT_MUTED"]),
                                 ],
                             ),
-                            ft.ElevatedButton(
-                                "Del",
-                                bgcolor=self.theme["DANGER"],
-                                color="white",
-                                on_click=lambda e, i=sid: self.delete_shop(i),
+                            ft.Row(
+                                spacing=4,
+                                controls=[
+                                    ft.IconButton(
+                                        icon=ft.Icons.EDIT,
+                                        icon_color="white",
+                                        bgcolor=self.theme["SECONDARY"],
+                                        icon_size=16,
+                                        on_click=lambda e, i=sid, n=name, p=phone, a=addr: self.open_edit_shop_dialog(i, n, p, a),
+                                    ),
+                                    ft.ElevatedButton(
+                                        "Del",
+                                        bgcolor=self.theme["DANGER"],
+                                        color="white",
+                                        on_click=lambda e, i=sid: self.delete_shop(i),
+                                    ),
+                                ],
                             ),
                         ],
                     ),
@@ -1169,9 +1301,6 @@ class SalesmanOrderAppPro:
         self.render_cart_section()
         self.page.update()
 
-
-
-
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -1387,8 +1516,9 @@ class SalesmanOrderAppPro:
 
             memo_lines.append("-------------------------")
             memo_lines.append(f"*Total Amount: ৳{grand_total:,.0f}*")
+            memo_text = "\n".join(memo_lines)
 
-            self.page.set_clipboard("\n".join(memo_lines))
+            copied = self._try_native_clipboard(memo_text)
 
             self.cart.clear()
             self.shop_name = ""
@@ -1396,10 +1526,14 @@ class SalesmanOrderAppPro:
             self.shop_address = ""
 
             self.orders_filter_date = today
-            self.show_snack("Order saved and WhatsApp Memo copied!")
             self.show_orders_list_screen()
+            if copied:
+                self.show_snack("Order saved and WhatsApp Memo copied!")
+            else:
+                self.show_copy_text_dialog("Order Saved! Copy Memo", memo_text)
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
+
     # --- 3. ORDERS LIST SCREEN ---
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -1767,36 +1901,40 @@ class SalesmanOrderAppPro:
                 return
             self.send_to_bluetooth_printer(build_summary_text(for_print=True), title="Print Summary")
 
+
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cal_box = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
-            padding=ft.padding.symmetric(horizontal=8, vertical=6),
+            padding=ft.padding.symmetric(horizontal=7, vertical=5),
             border_radius=6,
             on_click=lambda e: self.open_date_picker(target_date, lambda d: self.show_summary_screen(d)),
             content=ft.Row(
-                spacing=4,
+                spacing=3,
+                tight=True,
                 controls=[
-                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=14, color=drop_fg),
-                    ft.Text(target_date, size=11, weight=ft.FontWeight.BOLD, color=drop_fg),
+                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=13, color=drop_fg),
+                    ft.Text(target_date, size=11, weight=ft.FontWeight.BOLD, color=drop_fg, no_wrap=True),
                 ],
             ),
         )
 
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
-            padding=ft.padding.symmetric(horizontal=10, vertical=8),
+            padding=ft.padding.symmetric(horizontal=8, vertical=6),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Row(
                         spacing=4,
+                        tight=True,
                         controls=[
-                            ft.Text("Godown Summary", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                            ft.Text("Summary", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
                             ft.IconButton(
                                 icon=ft.Icons.COPY,
                                 icon_color="white",
                                 bgcolor=self.theme["SECONDARY"],
-                                icon_size=18,
+                                icon_size=16,
                                 tooltip="Copy Summary",
                                 on_click=copy_summary,
                             ),
@@ -1804,7 +1942,7 @@ class SalesmanOrderAppPro:
                                 icon=ft.Icons.PRINT,
                                 icon_color="white",
                                 bgcolor=self.theme["PRIMARY"],
-                                icon_size=18,
+                                icon_size=16,
                                 tooltip="Print Summary",
                                 on_click=print_summary,
                             ),
@@ -1867,6 +2005,7 @@ class SalesmanOrderAppPro:
 
         self.page.update()
 
+
 def main(page: ft.Page):
     try:
         SalesmanOrderAppPro(page)
@@ -1882,6 +2021,7 @@ def main(page: ft.Page):
             )
         )
         page.update()
+
 
 if __name__ == "__main__":
     ft.run(main)
