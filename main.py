@@ -1,9 +1,24 @@
 import flet as ft
+
 ft.padding = ft.Padding
 ft.margin = ft.Margin
 ft.border = ft.Border
 ft.border_radius = ft.BorderRadius
-ft.alignment = ft.Alignment
+
+# 1. Alignment Fix
+class _AlignmentCompat(ft.Alignment):
+    center = ft.Alignment(0, 0)
+
+ft.alignment = _AlignmentCompat
+
+# 2. ElevatedButton Fix
+if not hasattr(ft, "ElevatedButton"):
+    class _ElevatedButtonCompat(ft.Button):
+        def __init__(self, text=None, **kwargs):
+            if text is not None and "content" not in kwargs:
+                kwargs["content"] = text
+            super().__init__(**kwargs)
+    ft.ElevatedButton = _ElevatedButtonCompat
 
 import sqlite3
 import shutil
