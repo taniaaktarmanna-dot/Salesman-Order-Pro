@@ -57,69 +57,11 @@ DARK_THEME = {
     "STRIP_BG": "#1E3A8A",
     "ENTRY_BG": "#0F172A",
 }
-import flet as ft
-import sqlite3
-import shutil
-import os
-import traceback
-from datetime import datetime, timedelta
 
-ft.padding = ft.Padding
-ft.margin = ft.Margin
-ft.border = ft.Border
-ft.border_radius = ft.BorderRadius
-
-# 1. Alignment Fix
-class _AlignmentCompat(ft.Alignment):
-    center = ft.Alignment(0, 0)
-
-ft.alignment = _AlignmentCompat
-
-# 2. ElevatedButton Fix
-if not hasattr(ft, "ElevatedButton"):
-    class _ElevatedButtonCompat(ft.Button):
-        def __init__(self, text=None, **kwargs):
-            if text is not None and "content" not in kwargs:
-                kwargs["content"] = text
-            super().__init__(**kwargs)
-    ft.ElevatedButton = _ElevatedButtonCompat
-
-# --- Color Palettes (Light & Eye-Comfort Dark) ---
-LIGHT_THEME = {
-    "BG_COLOR": "#F4F6F9",
-    "CARD_BG": "#FFFFFF",
-    "PRIMARY": "#1E3A8A",
-    "SECONDARY": "#2563EB",
-    "ACCENT": "#10B981",
-    "DANGER": "#EF4444",
-    "WARNING": "#F59E0B",
-    "TEXT_DARK": "#1F2937",
-    "TEXT_MUTED": "#6B7280",
-    "BORDER_COLOR": "#E5E7EB",
-    "BTN_NEUTRAL": "#E2E8F0",
-    "STRIP_BG": "#EFF6FF",
-    "ENTRY_BG": "#FFFFFF",
-}
-
-DARK_THEME = {
-    "BG_COLOR": "#0F172A",
-    "CARD_BG": "#1E293B",
-    "PRIMARY": "#1D4ED8",
-    "SECONDARY": "#3B82F6",
-    "ACCENT": "#10B981",
-    "DANGER": "#EF4444",
-    "WARNING": "#F59E0B",
-    "TEXT_DARK": "#F1F5F9",
-    "TEXT_MUTED": "#94A3B8",
-    "BORDER_COLOR": "#334155",
-    "BTN_NEUTRAL": "#334155",
-    "STRIP_BG": "#1E3A8A",
-    "ENTRY_BG": "#0F172A",
-}
 class SalesmanOrderAppPro:
     def __init__(self, page: ft.Page):
         self.page = page
-        self.page.title = "Salesman Order App Pro v8.3"
+        self.page.title = "Salesman Order App Pro v8.4"
         self.page.padding = 0
         self.page.spacing = 0
 
@@ -163,6 +105,7 @@ class SalesmanOrderAppPro:
             os.makedirs(storage_dir, exist_ok=True)
             return os.path.join(storage_dir, "salesman_orders.db")
         return "salesman_orders.db"
+
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
@@ -214,6 +157,7 @@ class SalesmanOrderAppPro:
             if col_name not in existing_cols:
                 self.cursor.execute(f"ALTER TABLE orders ADD COLUMN {col_name} {col_type}")
         self.conn.commit()
+
         # Migrate existing order shops
         self.cursor.execute("SELECT COUNT(*) FROM shops")
         if self.cursor.fetchone()[0] == 0:
@@ -246,8 +190,9 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
-    # --- Safe Clipboard & Bluetooth Thermal Printer ---
-    def show_copy_text_dialog(self, title, text):
+
+    # --- Bluetooth Thermal Printer ---
+    def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
             dlg.open = False
             self.page.update()
@@ -261,13 +206,6 @@ class SalesmanOrderAppPro:
             text_size=12,
         )
 
-        def select_all_hint(e):
-            try:
-                tf.focus()
-            except Exception:
-                pass
-            self.show_snack("Long-press inside text box -> Select All -> Copy")
-
         dlg = ft.AlertDialog(
             title=ft.Text(title, weight=ft.FontWeight.BOLD),
             content=ft.Column(
@@ -275,21 +213,17 @@ class SalesmanOrderAppPro:
                 width=300,
                 spacing=6,
                 controls=[
-                    ft.Text("Long-press inside the box to Copy:", size=12, color=self.theme["TEXT_MUTED"]),
+                    ft.Text("Saved to Download/Salesman_Print. Copy below if needed for RawBT:", size=12, color=self.theme["TEXT_MUTED"]),
                     tf,
                 ],
             ),
             actions=[
-                ft.TextButton("Help", on_click=select_all_hint),
                 ft.ElevatedButton("Close", bgcolor=self.theme["PRIMARY"], color="white", on_click=close_dlg),
             ],
         )
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-    def copy_to_clipboard(self, text, msg="Copied!"):
-        self.show_copy_text_dialog("Copy Memo / Summary", text)
 
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
         print_dir = "/storage/emulated/0/Download/Salesman_Print"
@@ -305,7 +239,8 @@ class SalesmanOrderAppPro:
         except Exception:
             pass
 
-        self.show_copy_text_dialog(f"{title} (Copy for RawBT)", receipt_text)
+        self.show_print_preview_dialog(f"{title} (RawBT)", receipt_text)
+
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -356,6 +291,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
 
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
@@ -414,6 +350,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
 
     # --- Navigation & Layout ---
     def setup_layout(self):
@@ -500,6 +437,7 @@ class SalesmanOrderAppPro:
             ),
         )
 
+
         # Fetch Today's Stats
         self.cursor.execute(
             "SELECT SUM(total_price), COUNT(DISTINCT shop_name), SUM(quantity), COUNT(DISTINCT product_name) FROM orders WHERE order_date=?",
@@ -585,6 +523,7 @@ class SalesmanOrderAppPro:
         else:
             last_shop_text = "Last Order Shop: No orders yet"
 
+
         hl_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         highlights_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
@@ -659,6 +598,7 @@ class SalesmanOrderAppPro:
 
         self.body_area.controls.extend([hdr, stats_grid, highlights_card, actions_col, clock_card])
         self.page.update()
+
 
     # --- BACKUP & RESTORE SCREEN (No FilePicker Crash) ---
     def _get_backup_dir(self):
@@ -786,6 +726,7 @@ class SalesmanOrderAppPro:
                 )
 
         self.page.update()
+
 
 
     # --- MANAGE SHOPS SCREEN (With Edit Option) ---
@@ -972,6 +913,7 @@ class SalesmanOrderAppPro:
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
 
 
+
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
@@ -1150,6 +1092,7 @@ class SalesmanOrderAppPro:
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
 
 
+
     # --- 2. ORDER SCREEN & SHOP SELECTOR ---
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address FROM shops ORDER BY name")
@@ -1206,6 +1149,9 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         refresh_shops()
+
+
+
 
     def show_order_screen(self, e=None):
         self.clear_body()
@@ -1310,7 +1256,7 @@ class SalesmanOrderAppPro:
                         "Save Order",
                         bgcolor=self.theme["ACCENT"],
                         color="white",
-                        on_click=self.save_and_copy_order,
+                        on_click=self.save_order,
                     ),
                 ],
             ),
@@ -1346,6 +1292,9 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
+
+
+
 
     def show_category_products_page(self, category_name):
         self.clear_body()
@@ -1445,6 +1394,9 @@ class SalesmanOrderAppPro:
 
         self.page.update()
 
+
+
+
     def update_cart_qty(self, name, price, delta, qty_txt, top_cart_txt):
         found = False
         for item in self.cart:
@@ -1520,7 +1472,7 @@ class SalesmanOrderAppPro:
             )
         )
 
-    def save_and_copy_order(self, e=None):
+    def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
         addr = self.shop_address.strip()
@@ -1534,15 +1486,6 @@ class SalesmanOrderAppPro:
 
         try:
             today = datetime.now().strftime("%Y-%m-%d")
-            memo_lines = [
-                f"*ORDER MEMO - {today}*",
-                f"Shop: {shop}",
-                f"Phone: {phone or 'N/A'}",
-                f"Address: {addr or 'N/A'}",
-                "-------------------------",
-            ]
-
-            grand_total = 0
             for item in self.cart:
                 self.cursor.execute(
                     """
@@ -1551,18 +1494,12 @@ class SalesmanOrderAppPro:
                     """,
                     (shop, phone, addr, item["name"], item["qty"], item["total"], today),
                 )
-                memo_lines.append(f"• {item['name']} ({item['qty']} pcs) = ৳{item['total']:,.0f}")
-                grand_total += item["total"]
 
             self.cursor.execute(
                 "INSERT OR IGNORE INTO shops (name, phone, address) VALUES (?, ?, ?)",
                 (shop, phone, addr),
             )
             self.conn.commit()
-
-            memo_lines.append("-------------------------")
-            memo_lines.append(f"*Total Amount: ৳{grand_total:,.0f}*")
-            memo_text = "\n".join(memo_lines)
 
             self.cart.clear()
             self.shop_name = ""
@@ -1572,11 +1509,8 @@ class SalesmanOrderAppPro:
             self.orders_filter_date = today
             self.show_orders_list_screen()
             self.show_snack("Order saved successfully!")
-            self.show_copy_text_dialog("Order Saved! Copy Memo", memo_text)
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-
-
     # --- 3. ORDERS LIST SCREEN ---
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -1706,8 +1640,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
-
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -1728,7 +1660,7 @@ class SalesmanOrderAppPro:
 
         memo_total_txt = ft.Text(f"Total: ৳ {total_bill:,.0f}", size=14, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
 
-        def copy_memo(e=None):
+        def print_single_memo(e=None):
             self.cursor.execute(
                 "SELECT product_name, quantity, total_price FROM orders WHERE shop_name=? AND order_date=?",
                 (shop_name, target_date),
@@ -1736,18 +1668,20 @@ class SalesmanOrderAppPro:
             cur_items = self.cursor.fetchall()
             cur_total = sum(r[2] for r in cur_items)
             lines = [
-                f"*ORDER MEMO - {target_date}*",
+                "================================",
+                f"ORDER MEMO - {target_date}",
                 f"Shop: {shop_name}",
                 f"Phone: {shop_phone}",
-                f"Address: {shop_addr}",
-                "-------------------------",
+                f"Addr: {shop_addr}",
+                "--------------------------------",
             ]
             for pname, qty, tprice in cur_items:
-                lines.append(f"• {pname} ({qty} pcs) = ৳{tprice:,.0f}")
-            lines.append("-------------------------")
-            lines.append(f"*Total: ৳{cur_total:,.0f}*")
+                lines.append(f"{pname} x{qty} = Tk.{tprice:,.0f}")
+            lines.append("--------------------------------")
+            lines.append(f"TOTAL BILL: Tk.{cur_total:,.0f}")
+            lines.append("================================\n\n\n")
 
-            self.copy_to_clipboard("\n".join(lines), "Shop Memo copied to clipboard!")
+            self.send_to_bluetooth_printer("\n".join(lines), title="Print Shop Memo")
 
         top_bar = ft.Container(
             padding=ft.padding.symmetric(horizontal=12, vertical=6),
@@ -1777,12 +1711,12 @@ class SalesmanOrderAppPro:
                         controls=[
                             ft.Text(shop_name, size=16, weight=ft.FontWeight.BOLD, color=shop_hdr_fg, expand=True),
                             ft.IconButton(
-                                icon=ft.Icons.COPY,
+                                icon=ft.Icons.PRINT,
                                 icon_color="white",
-                                bgcolor=self.theme["SECONDARY"],
+                                bgcolor=self.theme["PRIMARY"],
                                 icon_size=20,
-                                tooltip="Copy Memo",
-                                on_click=copy_memo,
+                                tooltip="Print Memo",
+                                on_click=print_single_memo,
                             ),
                         ],
                     ),
@@ -1848,8 +1782,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
-
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -1905,47 +1837,29 @@ class SalesmanOrderAppPro:
         )
         rows = self.cursor.fetchall()
 
-        def build_summary_text(for_print=False):
+        def build_summary_print_text():
             if not rows:
                 return ""
             tot_p = sum((r[1] or 0) for r in rows)
             g_tot = sum((r[2] or 0.0) for r in rows)
-            if for_print:
-                lines = [
-                    "================================",
-                    f"GODOWN SUMMARY - {target_date}",
-                    "--------------------------------",
-                ]
-                for pname, qty, tprice in rows:
-                    lines.append(f"{pname}: {qty or 0} pcs = Tk.{tprice or 0:,.0f}")
-                lines.append("--------------------------------")
-                lines.append(f"Total Items: {tot_p} pcs ({len(rows)} types)")
-                lines.append(f"GRAND TOTAL: Tk.{g_tot:,.0f}")
-                lines.append("================================\n\n\n")
-            else:
-                lines = [
-                    f"*GODOWN SUMMARY - {target_date}*",
-                    "-------------------------",
-                ]
-                for pname, qty, tprice in rows:
-                    lines.append(f"• {pname}: {qty or 0} pcs = ৳{tprice or 0:,.0f}")
-                lines.append("-------------------------")
-                lines.append(f"Total Qty: {tot_p} pcs ({len(rows)} items)")
-                lines.append(f"*Grand Total: ৳{g_tot:,.0f}*")
+            lines = [
+                "================================",
+                f"GODOWN SUMMARY - {target_date}",
+                "--------------------------------",
+            ]
+            for pname, qty, tprice in rows:
+                lines.append(f"{pname}: {qty or 0} pcs = Tk.{tprice or 0:,.0f}")
+            lines.append("--------------------------------")
+            lines.append(f"Total Items: {tot_p} pcs ({len(rows)} types)")
+            lines.append(f"GRAND TOTAL: Tk.{g_tot:,.0f}")
+            lines.append("================================\n\n\n")
             return "\n".join(lines)
-
-        def copy_summary(e=None):
-            if not rows:
-                self.show_snack("No summary data to copy!", is_error=True)
-                return
-            self.copy_to_clipboard(build_summary_text(for_print=False), "Godown Summary copied!")
 
         def print_summary(e=None):
             if not rows:
                 self.show_snack("No summary data to print!", is_error=True)
                 return
-            self.send_to_bluetooth_printer(build_summary_text(for_print=True), title="Print Summary")
-
+            self.send_to_bluetooth_printer(build_summary_print_text(), title="Print Summary")
 
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cal_box = ft.Container(
@@ -1975,26 +1889,13 @@ class SalesmanOrderAppPro:
                             cal_box,
                         ],
                     ),
-                    ft.Row(
-                        spacing=6,
-                        controls=[
-                            ft.IconButton(
-                                icon=ft.Icons.COPY,
-                                icon_color="white",
-                                bgcolor=self.theme["SECONDARY"],
-                                icon_size=20,
-                                tooltip="Copy Summary",
-                                on_click=copy_summary,
-                            ),
-                            ft.IconButton(
-                                icon=ft.Icons.PRINT,
-                                icon_color="white",
-                                bgcolor=self.theme["PRIMARY"],
-                                icon_size=20,
-                                tooltip="Print Summary",
-                                on_click=print_summary,
-                            ),
-                        ],
+                    ft.IconButton(
+                        icon=ft.Icons.PRINT,
+                        icon_color="white",
+                        bgcolor=self.theme["PRIMARY"],
+                        icon_size=20,
+                        tooltip="Print Summary",
+                        on_click=print_summary,
                     ),
                 ],
             ),
