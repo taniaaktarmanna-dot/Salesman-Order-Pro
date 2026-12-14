@@ -1,6 +1,5 @@
 import flet as ft
 import sqlite3
-import shutil
 import os
 import traceback
 from datetime import datetime, timedelta
@@ -96,13 +95,13 @@ class SalesmanOrderAppPro:
         self.is_dark_mode = not self.is_dark_mode
         self.apply_theme()
         self.show_home_screen()
+
     def get_db_path(self):
         storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
         if storage_dir:
             os.makedirs(storage_dir, exist_ok=True)
             return os.path.join(storage_dir, "salesman_orders.db")
         return "salesman_orders.db"
-
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
@@ -137,8 +136,16 @@ class SalesmanOrderAppPro:
                 order_date TEXT NOT NULL
             )
         """)
-        self.conn.commit()
 
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS daily_notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                note_date TEXT NOT NULL
+            )
+        """)
+        self.conn.commit()
         # Auto-fix missing columns
         self.cursor.execute("PRAGMA table_info(orders)")
         existing_cols = [col[1] for col in self.cursor.fetchall()]
@@ -187,7 +194,6 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
-
     # --- Bluetooth Thermal Printer ---
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
@@ -237,7 +243,6 @@ class SalesmanOrderAppPro:
             pass
 
         self.show_print_preview_dialog(f"{title} (RawBT)", receipt_text)
-
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -288,7 +293,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
 
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
@@ -348,7 +352,6 @@ class SalesmanOrderAppPro:
         dlg.open = True
         self.page.update()
 
-
     # --- Navigation & Layout ---
     def setup_layout(self):
         self.page.add(
@@ -396,7 +399,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.clear()
         self.body_area.controls.clear()
 
-
     # --- 1. HOME SCREEN ---
     def show_home_screen(self, e=None):
         self.clear_body()
@@ -434,7 +436,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
 
         # Fetch Today's Stats
         self.cursor.execute(
@@ -497,7 +498,6 @@ class SalesmanOrderAppPro:
             ),
         )
 
-
         # Quick Highlights
         self.cursor.execute(
             "SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1",
@@ -521,7 +521,6 @@ class SalesmanOrderAppPro:
             last_shop_text = f"Last Order Shop: {last_shop_name} (৳ {last_shop_total:,.0f})"
         else:
             last_shop_text = "Last Order Shop: No orders yet"
-
 
         hl_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         highlights_card = ft.Container(
@@ -569,17 +568,17 @@ class SalesmanOrderAppPro:
                         spacing=8,
                         controls=[
                             action_btn("Godown Summary", "#0D9488", lambda e: self.show_summary_screen()),
-                            action_btn("Backup & Restore", "#D97706", lambda e: self.show_backup_screen()),
+                            action_btn("ডেইলি নোট", "#D97706", lambda e: self.show_daily_notes_screen()),
                         ],
                     ),
                 ],
             ),
         )
 
-        # Live Date & Time Box
+        # Live Date & Time Box + Bottom Thin Blue Shape
         now = datetime.now()
         clock_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=40, vertical=12),
+            margin=ft.margin.only(left=40, right=40, top=12, bottom=6),
             padding=12,
             bgcolor=self.theme["CARD_BG"],
             border=ft.border.all(1, self.theme["BORDER_COLOR"]),
@@ -595,73 +594,119 @@ class SalesmanOrderAppPro:
             ),
         )
 
-        self.body_area.controls.extend([hdr, stats_grid, highlights_card, actions_col, clock_card])
+        bottom_blue_shape = ft.Container(
+            margin=ft.margin.only(left=15, right=15, top=6, bottom=14),
+            height=8,
+            bgcolor=self.theme["PRIMARY"],
+            border_radius=6,
+        )
+
+        self.body_area.controls.extend([hdr, stats_grid, highlights_card, actions_col, clock_card, bottom_blue_shape])
         self.page.update()
 
+    # --- DAILY NOTES (NOTEPAD) SCREEN ---
+    def open_edit_note_dialog(self, nid, cur_title, cur_content):
+        e_title = ft.TextField(label="রুটিন / নোটের শিরোনাম", value=cur_title, text_size=14)
+        e_content = ft.TextField(
+            label="বিস্তারিত রুটিন বা নোট",
+            value=cur_content,
+            multiline=True,
+            min_lines=4,
+            max_lines=8,
+            text_size=13,
+        )
 
+        def save_changes(ev):
+            n_title = e_title.value.strip()
+            n_content = e_content.value.strip()
+            if not n_title or not n_content:
+                self.show_snack("শিরোনাম ও নোট উভয়ই লিখুন!", is_error=True)
+                return
+            self.cursor.execute(
+                "UPDATE daily_notes SET title=?, content=? WHERE id=?",
+                (n_title, n_content, nid),
+            )
+            self.conn.commit()
+            dlg.open = False
+            self.page.update()
+            self.show_snack("নোট আপডেট হয়েছে!")
+            self.show_daily_notes_screen()
 
-    # --- BACKUP & RESTORE SCREEN (No FilePicker Crash) ---
-    def _get_backup_dir(self):
-        candidates = [
-            "/storage/emulated/0/Download/Salesman_Backup",
-            os.path.expanduser("~/storage/downloads/Salesman_Backup"),
-            os.path.join(os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd(), "Salesman_Backup"),
-        ]
-        for path in candidates:
-            try:
-                os.makedirs(path, exist_ok=True)
-                return path
-            except Exception:
-                continue
-        return os.getcwd()
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
 
-    def show_backup_screen(self, e=None):
+        dlg = ft.AlertDialog(
+            title=ft.Text("নোট এডিট করুন", weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                width=290,
+                spacing=10,
+                controls=[e_title, e_content],
+            ),
+            actions=[
+                ft.TextButton("বাতিল", on_click=close_dlg),
+                ft.ElevatedButton("আপডেট", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes),
+            ],
+        )
+        self.page.overlay.append(dlg)
+        dlg.open = True
+        self.page.update()
+
+    def show_daily_notes_screen(self, e=None):
         self.clear_body()
-        backup_dir = self._get_backup_dir()
 
-        back_btn = ft.Container(
-            padding=ft.padding.only(left=15, top=12, bottom=4),
-            content=ft.ElevatedButton(
-                "← Back to Home",
-                bgcolor=self.theme["TEXT_MUTED"],
-                color="white",
-                on_click=self.show_home_screen,
+        top_nav = ft.Container(
+            padding=ft.padding.only(left=15, right=15, top=10, bottom=4),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                controls=[
+                    ft.ElevatedButton(
+                        "← Back to Home",
+                        bgcolor=self.theme["TEXT_MUTED"],
+                        color="white",
+                        on_click=self.show_home_screen,
+                    ),
+                    ft.Text("ডেইলি নোট (রুটিন)", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                ],
             ),
         )
 
-        title_txt = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15),
-            content=ft.Text("Backup & Restore Data", size=18, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+        n_title = ft.TextField(
+            label="শিরোনাম (যেমন: আজকের বাজার রুটিন)",
+            bgcolor=self.theme["ENTRY_BG"],
+            border_color=self.theme["BORDER_COLOR"],
+            text_size=13,
+        )
+        n_content = ft.TextField(
+            label="প্রয়োজনীয় রুটিন বা নোট লিখুন...",
+            bgcolor=self.theme["ENTRY_BG"],
+            border_color=self.theme["BORDER_COLOR"],
+            multiline=True,
+            min_lines=3,
+            max_lines=6,
+            text_size=13,
         )
 
-        def create_backup(ev):
-            try:
-                self.conn.commit()
-                stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-                dest = os.path.join(backup_dir, f"salesman_backup_{stamp}.db")
-                shutil.copy2(self.get_db_path(), dest)
-                self.show_snack("Backup saved successfully!")
-                self.show_backup_screen()
-            except Exception as ex:
-                self.show_info_dialog("Backup Error", f"Failed: {ex}")
+        def save_note(ev):
+            title_val = n_title.value.strip()
+            content_val = n_content.value.strip()
+            if not title_val and not content_val:
+                self.show_snack("দয়া করে নোট লিখুন!", is_error=True)
+                return
+            if not title_val:
+                title_val = "ডেইলি রুটিন নোট"
+            stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
+            self.cursor.execute(
+                "INSERT INTO daily_notes (title, content, note_date) VALUES (?, ?, ?)",
+                (title_val, content_val, stamp),
+            )
+            self.conn.commit()
+            self.show_snack("নোট সেভ হয়েছে!")
+            self.show_daily_notes_screen()
 
-        def restore_from_file(fname):
-            file_path = os.path.join(backup_dir, fname)
-            def do_restore():
-                try:
-                    self.conn.close()
-                    shutil.copy2(file_path, self.get_db_path())
-                    self.init_db()
-                    self.show_snack("All data restored successfully!")
-                    self.show_home_screen()
-                except Exception as ex:
-                    self.init_db()
-                    self.show_info_dialog("Restore Error", f"Failed: {ex}")
-
-            self.show_confirm_dialog("Confirm Restore", f"Replace current data with '{fname}'?", do_restore)
-
-        info_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15, vertical=8),
+        form_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=12,
             bgcolor=self.theme["CARD_BG"],
             border=ft.border.all(1, self.theme["BORDER_COLOR"]),
@@ -669,65 +714,102 @@ class SalesmanOrderAppPro:
             content=ft.Column(
                 spacing=8,
                 controls=[
-                    ft.Text("Storage Location:", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                    ft.Text(backup_dir, size=11, color=self.theme["TEXT_MUTED"]),
+                    n_title,
+                    n_content,
                     ft.ElevatedButton(
-                        "Create Backup Now",
+                        "নোট সেভ করুন",
                         bgcolor=self.theme["ACCENT"],
                         color="white",
                         width=400,
-                        on_click=create_backup,
+                        on_click=save_note,
                     ),
                 ],
             ),
         )
 
-        recent_hdr = ft.Container(
-            padding=ft.padding.only(left=15, top=8, bottom=4),
-            content=ft.Text("Available Backups (Tap Restore)", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+        self.cursor.execute("SELECT id, title, content, note_date FROM daily_notes ORDER BY id DESC")
+        saved_notes = self.cursor.fetchall()
+
+        list_hdr = ft.Container(
+            padding=ft.padding.symmetric(horizontal=15, vertical=6),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                controls=[
+                    ft.Text("সংরক্ষিত নোটসমূহ", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Text(f"{len(saved_notes)} টি নোট", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
+                ],
+            ),
         )
 
-        self.body_area.controls.extend([back_btn, title_txt, info_card, recent_hdr])
+        self.frozen_top.controls.extend([top_nav, form_card, list_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
 
-        try:
-            files = sorted([f for f in os.listdir(backup_dir) if f.endswith(".db")], reverse=True)
-        except Exception:
-            files = []
-
-        if not files:
+        if not saved_notes:
             self.body_area.controls.append(
                 ft.Container(
-                    padding=ft.padding.symmetric(horizontal=15),
-                    content=ft.Text("No backups created yet.", size=12, color=self.theme["TEXT_MUTED"]),
+                    padding=15,
+                    content=ft.Text("এখনো কোনো ডেইলি নোট সেভ করা হয়নি।", size=12, color=self.theme["TEXT_MUTED"]),
                 )
             )
         else:
-            for fname in files[:15]:
-                self.body_area.controls.append(
-                    ft.Container(
-                        margin=ft.margin.symmetric(horizontal=15, vertical=3),
-                        padding=10,
-                        bgcolor=self.theme["CARD_BG"],
-                        border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                        border_radius=6,
-                        content=ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                            controls=[
-                                ft.Text(fname, size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
-                                ft.ElevatedButton(
-                                    "Restore",
-                                    bgcolor=self.theme["SECONDARY"],
-                                    color="white",
-                                    on_click=lambda e, fn=fname: restore_from_file(fn),
-                                ),
-                            ],
-                        ),
-                    )
+            note_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
+            for nid, title, content, ndate in saved_notes:
+                card = ft.Container(
+                    margin=ft.margin.symmetric(horizontal=15, vertical=4),
+                    padding=12,
+                    bgcolor=self.theme["CARD_BG"],
+                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                    border_radius=8,
+                    content=ft.Column(
+                        spacing=6,
+                        controls=[
+                            ft.Row(
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                controls=[
+                                    ft.Column(
+                                        spacing=2,
+                                        expand=True,
+                                        controls=[
+                                            ft.Text(title, size=14, weight=ft.FontWeight.BOLD, color=note_title_fg),
+                                            ft.Text(ndate, size=10, color=self.theme["TEXT_MUTED"]),
+                                        ],
+                                    ),
+                                    ft.Row(
+                                        spacing=4,
+                                        controls=[
+                                            ft.IconButton(
+                                                icon=ft.Icons.EDIT,
+                                                icon_color="white",
+                                                bgcolor=self.theme["SECONDARY"],
+                                                icon_size=16,
+                                                on_click=lambda e, i=nid, t=title, c=content: self.open_edit_note_dialog(i, t, c),
+                                            ),
+                                            ft.ElevatedButton(
+                                                "Del",
+                                                bgcolor=self.theme["DANGER"],
+                                                color="white",
+                                                on_click=lambda e, i=nid: self.delete_daily_note(i),
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            ft.Divider(height=1, color=self.theme["BORDER_COLOR"]),
+                            ft.Text(content, size=12, color=self.theme["TEXT_DARK"]),
+                        ],
+                    ),
                 )
+                self.body_area.controls.append(card)
 
         self.page.update()
 
+    def delete_daily_note(self, nid):
+        def do_del():
+            self.cursor.execute("DELETE FROM daily_notes WHERE id=?", (nid,))
+            self.conn.commit()
+            self.show_snack("নোট মুছে ফেলা হয়েছে!")
+            self.show_daily_notes_screen()
 
+        self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
 
     # --- MANAGE SHOPS SCREEN (With Edit Option) ---
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr):
@@ -774,7 +856,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
 
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
@@ -1289,8 +1370,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
-
-
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -1503,8 +1582,6 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-
-
     # --- 3. ORDERS LIST SCREEN (Total Orders + Fixed Alignment) ---
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -1641,7 +1718,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -1824,7 +1900,6 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
-
     # --- 4. SUMMARY SCREEN (Total Summary + Fixed Alignment) ---
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
