@@ -58,7 +58,7 @@ DARK_THEME = {
 class SalesmanOrderAppPro:
     def __init__(self, page: ft.Page):
         self.page = page
-        self.page.title = "Salesman Order App Pro v8.4"
+        self.page.title = "Easy Order"
         self.page.padding = 0
         self.page.spacing = 0
 
@@ -333,10 +333,26 @@ class SalesmanOrderAppPro:
                 spacing=10,
                 controls=[
                     ft.Row(
-                        spacing=8,
+                        spacing=6,
                         controls=[
-                            ft.ElevatedButton("Today", bgcolor=self.theme["ACCENT"], color="white", expand=True, on_click=lambda e: pick_quick(0)),
-                            ft.ElevatedButton("Yesterday", bgcolor=self.theme["SECONDARY"], color="white", expand=True, on_click=lambda e: pick_quick(1)),
+                            ft.Container(
+                                expand=True,
+                                bgcolor=self.theme["ACCENT"],
+                                border_radius=6,
+                                padding=ft.padding.symmetric(vertical=10, horizontal=4),
+                                alignment=ft.alignment.center,
+                                on_click=lambda e: pick_quick(0),
+                                content=ft.Text("Today", color="white", size=12, weight=ft.FontWeight.BOLD),
+                            ),
+                            ft.Container(
+                                expand=True,
+                                bgcolor=self.theme["SECONDARY"],
+                                border_radius=6,
+                                padding=ft.padding.symmetric(vertical=10, horizontal=4),
+                                alignment=ft.alignment.center,
+                                on_click=lambda e: pick_quick(1),
+                                content=ft.Text("Yesterday", color="white", size=12, weight=ft.FontWeight.BOLD),
+                            ),
                         ],
                     ),
                     ft.Text("Or enter custom date:", size=12, color=self.theme["TEXT_MUTED"]),
@@ -522,6 +538,77 @@ class SalesmanOrderAppPro:
         else:
             last_shop_text = "Last Order Shop: No orders yet"
 
+        def stat_card(title, val, accent_color):
+            return ft.Container(
+                expand=True,
+                bgcolor=self.theme["CARD_BG"],
+                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                border_radius=8,
+                content=ft.Column(
+                    spacing=0,
+                    controls=[
+                        ft.Container(height=4, bgcolor=accent_color, border_radius=ft.border_radius.only(top_left=8, top_right=8)),
+                        ft.Container(
+                            padding=10,
+                            content=ft.Column(
+                                spacing=3,
+                                controls=[
+                                    ft.Text(title, size=11, color=self.theme["TEXT_MUTED"]),
+                                    ft.Text(val, size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                                ],
+                            ),
+                        ),
+                    ],
+                ),
+            )
+
+        stats_grid = ft.Container(
+            padding=ft.padding.symmetric(horizontal=15, vertical=6),
+            content=ft.Column(
+                spacing=8,
+                controls=[
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            stat_card("Today's Sales", f"৳ {today_sales:,.0f}", self.theme["SECONDARY"]),
+                            stat_card("Today's Shops", str(today_shops), self.theme["ACCENT"]),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            stat_card("Today's Ordered", f"{today_qty} pcs ({today_unique_prods})", self.theme["WARNING"]),
+                            stat_card("Total Products", str(total_products), self.theme["PRIMARY"]),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        # Quick Highlights
+        self.cursor.execute(
+            "SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1",
+            (today,),
+        )
+        top_prod = self.cursor.fetchone()
+        top_text = f"Top Item Today: {top_prod[0]} ({top_prod[1]} pcs)" if top_prod else "Top Item Today: None"
+
+        self.cursor.execute(
+            "SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1",
+            (today,),
+        )
+        last_shop_row = self.cursor.fetchone()
+        if last_shop_row:
+            last_shop_name = last_shop_row[0]
+            self.cursor.execute(
+                "SELECT SUM(total_price) FROM orders WHERE order_date=? AND shop_name=?",
+                (today, last_shop_name),
+            )
+            last_shop_total = self.cursor.fetchone()[0] or 0.0
+            last_shop_text = f"Last Order Shop: {last_shop_name} (৳ {last_shop_total:,.0f})"
+        else:
+            last_shop_text = "Last Order Shop: No orders yet"
+
         hl_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         highlights_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
@@ -568,7 +655,7 @@ class SalesmanOrderAppPro:
                         spacing=8,
                         controls=[
                             action_btn("Godown Summary", "#0D9488", lambda e: self.show_summary_screen()),
-                            action_btn("ডেইলি নোট", "#D97706", lambda e: self.show_daily_notes_screen()),
+                            action_btn("Daily Note", "#D97706", lambda e: self.show_daily_notes_screen()),
                         ],
                     ),
                 ],
@@ -605,6 +692,47 @@ class SalesmanOrderAppPro:
         self.page.update()
 
     # --- DAILY NOTES (NOTEPAD) SCREEN ---
+    def open_view_note_dialog(self, nid, title, content, ndate):
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        def go_edit(ev):
+            dlg.open = False
+            self.page.update()
+            self.open_edit_note_dialog(nid, title, content)
+
+        dlg = ft.AlertDialog(
+            title=ft.Column(
+                spacing=2,
+                tight=True,
+                controls=[
+                    ft.Text(title, size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Text(ndate, size=11, color=self.theme["TEXT_MUTED"]),
+                ],
+            ),
+            content=ft.Container(
+                width=290,
+                padding=10,
+                bgcolor=self.theme["BG_COLOR"],
+                border_radius=6,
+                content=ft.Column(
+                    tight=True,
+                    scroll=ft.ScrollMode.AUTO,
+                    controls=[
+                        ft.Text(content, size=13, color=self.theme["TEXT_DARK"], selectable=True),
+                    ],
+                ),
+            ),
+            actions=[
+                ft.ElevatedButton("Edit", bgcolor=self.theme["SECONDARY"], color="white", on_click=go_edit),
+                ft.ElevatedButton("Close", bgcolor=self.theme["PRIMARY"], color="white", on_click=close_dlg),
+            ],
+        )
+        self.page.overlay.append(dlg)
+        dlg.open = True
+        self.page.update()
+
     def open_edit_note_dialog(self, nid, cur_title, cur_content):
         e_title = ft.TextField(label="রুটিন / নোটের শিরোনাম", value=cur_title, text_size=14)
         e_content = ft.TextField(
@@ -652,7 +780,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -667,7 +794,7 @@ class SalesmanOrderAppPro:
                         color="white",
                         on_click=self.show_home_screen,
                     ),
-                    ft.Text("ডেইলি নোট (রুটিন)", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Text("Daily Note (Routine)", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
                 ],
             ),
         )
@@ -695,7 +822,7 @@ class SalesmanOrderAppPro:
                 self.show_snack("দয়া করে নোট লিখুন!", is_error=True)
                 return
             if not title_val:
-                title_val = "ডেইলি রুটিন নোট"
+                title_val = "Daily Routine Note"
             stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
             self.cursor.execute(
                 "INSERT INTO daily_notes (title, content, note_date) VALUES (?, ?, ?)",
@@ -717,7 +844,7 @@ class SalesmanOrderAppPro:
                     n_title,
                     n_content,
                     ft.ElevatedButton(
-                        "নোট সেভ করুন",
+                        "Save Note",
                         bgcolor=self.theme["ACCENT"],
                         color="white",
                         width=400,
@@ -735,8 +862,8 @@ class SalesmanOrderAppPro:
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
-                    ft.Text("সংরক্ষিত নোটসমূহ", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                    ft.Text(f"{len(saved_notes)} টি নোট", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
+                    ft.Text("Saved Notes (Tap title to open)", size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Text(f"{len(saved_notes)} Notes", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
                 ],
             ),
         )
@@ -747,54 +874,50 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(
                 ft.Container(
                     padding=15,
-                    content=ft.Text("এখনো কোনো ডেইলি নোট সেভ করা হয়নি।", size=12, color=self.theme["TEXT_MUTED"]),
+                    content=ft.Text("No daily notes saved yet.", size=12, color=self.theme["TEXT_MUTED"]),
                 )
             )
         else:
             note_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
             for nid, title, content, ndate in saved_notes:
                 card = ft.Container(
-                    margin=ft.margin.symmetric(horizontal=15, vertical=4),
-                    padding=12,
+                    margin=ft.margin.symmetric(horizontal=15, vertical=3),
+                    padding=ft.padding.symmetric(horizontal=12, vertical=10),
                     bgcolor=self.theme["CARD_BG"],
                     border=ft.border.all(1, self.theme["BORDER_COLOR"]),
                     border_radius=8,
-                    content=ft.Column(
-                        spacing=6,
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
+                            ft.Container(
+                                expand=True,
+                                on_click=lambda e, i=nid, t=title, c=content, d=ndate: self.open_view_note_dialog(i, t, c, d),
+                                content=ft.Column(
+                                    spacing=2,
+                                    controls=[
+                                        ft.Text(title, size=14, weight=ft.FontWeight.BOLD, color=note_title_fg),
+                                        ft.Text(ndate, size=10, color=self.theme["TEXT_MUTED"]),
+                                    ],
+                                ),
+                            ),
                             ft.Row(
-                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                spacing=4,
                                 controls=[
-                                    ft.Column(
-                                        spacing=2,
-                                        expand=True,
-                                        controls=[
-                                            ft.Text(title, size=14, weight=ft.FontWeight.BOLD, color=note_title_fg),
-                                            ft.Text(ndate, size=10, color=self.theme["TEXT_MUTED"]),
-                                        ],
+                                    ft.IconButton(
+                                        icon=ft.Icons.EDIT,
+                                        icon_color="white",
+                                        bgcolor=self.theme["SECONDARY"],
+                                        icon_size=16,
+                                        on_click=lambda e, i=nid, t=title, c=content: self.open_edit_note_dialog(i, t, c),
                                     ),
-                                    ft.Row(
-                                        spacing=4,
-                                        controls=[
-                                            ft.IconButton(
-                                                icon=ft.Icons.EDIT,
-                                                icon_color="white",
-                                                bgcolor=self.theme["SECONDARY"],
-                                                icon_size=16,
-                                                on_click=lambda e, i=nid, t=title, c=content: self.open_edit_note_dialog(i, t, c),
-                                            ),
-                                            ft.ElevatedButton(
-                                                "Del",
-                                                bgcolor=self.theme["DANGER"],
-                                                color="white",
-                                                on_click=lambda e, i=nid: self.delete_daily_note(i),
-                                            ),
-                                        ],
+                                    ft.ElevatedButton(
+                                        "Del",
+                                        bgcolor=self.theme["DANGER"],
+                                        color="white",
+                                        on_click=lambda e, i=nid: self.delete_daily_note(i),
                                     ),
                                 ],
                             ),
-                            ft.Divider(height=1, color=self.theme["BORDER_COLOR"]),
-                            ft.Text(content, size=12, color=self.theme["TEXT_DARK"]),
                         ],
                     ),
                 )
@@ -810,7 +933,6 @@ class SalesmanOrderAppPro:
             self.show_daily_notes_screen()
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
-
     # --- MANAGE SHOPS SCREEN (With Edit Option) ---
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
@@ -856,7 +978,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -993,7 +1114,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-
 
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
@@ -1172,7 +1292,6 @@ class SalesmanOrderAppPro:
 
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
 
-
     # --- 2. ORDER SCREEN & SHOP SELECTOR ---
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address FROM shops ORDER BY name")
@@ -1229,7 +1348,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         refresh_shops()
-
 
     def show_order_screen(self, e=None):
         self.clear_body()
@@ -1900,6 +2018,7 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
+
     # --- 4. SUMMARY SCREEN (Total Summary + Fixed Alignment) ---
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
