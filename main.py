@@ -1,6 +1,7 @@
 import flet as ft
 import sqlite3
 import os
+import json
 import traceback
 from datetime import datetime, timedelta
 
@@ -265,7 +266,6 @@ class SalesmanOrderAppPro:
 
         self.show_print_preview_dialog(f"{title} (RawBT)", receipt_text)
 
-
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -316,7 +316,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
 
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
@@ -391,7 +390,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
 
     # --- Navigation & Layout ---
     def setup_layout(self):
@@ -546,7 +544,166 @@ class SalesmanOrderAppPro:
         self.page.update()
 
 
-    # --- SETTINGS DIALOG (Change Username/Password & Logout) ---
+    # --- SAFE JSON BACKUP & RESTORE ---
+    def _get_backup_dir(self):
+        b_dir = "/storage/emulated/0/Download/Easy_Order_Backup"
+        try:
+            os.makedirs(b_dir, exist_ok=True)
+            return b_dir
+        except Exception:
+            fallback = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
+            os.makedirs(fallback, exist_ok=True)
+            return fallback
+
+    def _collect_backup_payload(self):
+        self.cursor.execute("SELECT name, price, category FROM products")
+        products = [{"name": r[0], "price": r[1], "category": r[2]} for r in self.cursor.fetchall()]
+
+        self.cursor.execute("SELECT name, phone, address FROM shops")
+        shops = [{"name": r[0], "phone": r[1], "address": r[2]} for r in self.cursor.fetchall()]
+
+        self.cursor.execute("SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date FROM orders")
+        orders = [
+            {
+                "shop_name": r[0],
+                "shop_phone": r[1],
+                "shop_address": r[2],
+                "product_name": r[3],
+                "quantity": r[4],
+                "total_price": r[5],
+                "order_date": r[6],
+            }
+            for r in self.cursor.fetchall()
+        ]
+
+        self.cursor.execute("SELECT title, content, note_date FROM daily_notes")
+        notes = [{"title": r[0], "content": r[1], "note_date": r[2]} for r in self.cursor.fetchall()]
+
+        return {
+            "app": "Easy Order",
+            "backup_time": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
+            "products": products,
+            "shops": shops,
+            "orders": orders,
+            "daily_notes": notes,
+        }
+
+    def backup_data_safe(self, e=None):
+        try:
+            payload = self._collect_backup_payload()
+            b_dir = self._get_backup_dir()
+            today_tag = datetime.now().strftime("%Y-%m-%d")
+            dated_path = os.path.join(b_dir, f"easy_order_backup_{today_tag}.json")
+            latest_path = os.path.join(b_dir, "latest_backup.json")
+
+            for fpath in (dated_path, latest_path):
+                with open(fpath, "w", encoding="utf-8") as f:
+                    json.dump(payload, f, ensure_ascii=False, indent=2)
+
+            self.show_info_dialog(
+                "Backup Successful",
+                f"Saved to Download/Easy_Order_Backup/\n\n"
+                f"• Orders: {len(payload['orders'])}\n"
+                f"• Shops: {len(payload['shops'])}\n"
+                f"• Products: {len(payload['products'])}\n"
+                f"• Notes: {len(payload['daily_notes'])}",
+            )
+        except Exception as ex:
+            self.show_info_dialog("Backup Error", f"Could not create backup: {ex}")
+    def restore_data_safe(self, e=None):
+        b_dir = self._get_backup_dir()
+        latest_path = os.path.join(b_dir, "latest_backup.json")
+
+        if not os.path.exists(latest_path):
+            self.show_info_dialog(
+                "No Backup Found",
+                "No backup file found at:\nDownload/Easy_Order_Backup/latest_backup.json",
+            )
+            return
+
+        try:
+            with open(latest_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as ex:
+            self.show_info_dialog("Invalid Backup File", f"Backup file is corrupted: {ex}")
+            return
+
+        if not isinstance(data, dict) or data.get("app") != "Easy Order":
+            self.show_info_dialog("Invalid File", "This file is not a valid Easy Order backup!")
+            return
+
+        prods = data.get("products", [])
+        shops = data.get("shops", [])
+        orders = data.get("orders", [])
+        notes = data.get("daily_notes", [])
+
+        if len(prods) == 0 and len(shops) == 0 and len(orders) == 0 and len(notes) == 0:
+            self.show_info_dialog("Empty Backup", "Backup file has 0 records! Restore cancelled to protect current data.")
+            return
+
+        b_time = data.get("backup_time", "Unknown")
+
+        def apply_restore():
+            try:
+                safety_path = os.path.join(b_dir, "auto_safety_before_restore.json")
+                with open(safety_path, "w", encoding="utf-8") as sf:
+                    json.dump(self._collect_backup_payload(), sf, ensure_ascii=False, indent=2)
+
+                if prods:
+                    self.cursor.execute("DELETE FROM products")
+                    self.cursor.executemany(
+                        "INSERT INTO products (name, price, category) VALUES (?, ?, ?)",
+                        [(p["name"], p["price"], p["category"]) for p in prods],
+                    )
+
+                if shops:
+                    self.cursor.execute("DELETE FROM shops")
+                    self.cursor.executemany(
+                        "INSERT OR IGNORE INTO shops (name, phone, address) VALUES (?, ?, ?)",
+                        [(s["name"], s.get("phone", ""), s.get("address", "")) for s in shops],
+                    )
+
+                if orders:
+                    self.cursor.execute("DELETE FROM orders")
+                    self.cursor.executemany(
+                        "INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (
+                                o["shop_name"],
+                                o.get("shop_phone", ""),
+                                o.get("shop_address", ""),
+                                o["product_name"],
+                                o["quantity"],
+                                o["total_price"],
+                                o["order_date"],
+                            )
+                            for o in orders
+                        ],
+                    )
+
+                if notes:
+                    self.cursor.execute("DELETE FROM daily_notes")
+                    self.cursor.executemany(
+                        "INSERT INTO daily_notes (title, content, note_date) VALUES (?, ?, ?)",
+                        [(n["title"], n["content"], n["note_date"]) for n in notes],
+                    )
+
+                self.conn.commit()
+                self.show_home_screen()
+                self.show_snack("All data restored safely!")
+            except Exception as ex:
+                self.show_info_dialog("Restore Error", f"Failed to restore: {ex}")
+
+        self.show_confirm_dialog(
+            "Confirm Restore",
+            f"Backup Date: {b_time}\n"
+            f"• Orders: {len(orders)}\n"
+            f"• Shops: {len(shops)}\n"
+            f"• Products: {len(prods)}\n"
+            f"• Notes: {len(notes)}\n\n"
+            "Restore this backup now?",
+            apply_restore,
+        )
     def open_settings_dialog(self, e=None):
         self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
         row = self.cursor.fetchone()
@@ -594,6 +751,16 @@ class SalesmanOrderAppPro:
             self.page.update()
             self.show_snack("Username & Password updated!")
 
+        def handle_backup(ev):
+            dlg.open = False
+            self.page.update()
+            self.backup_data_safe()
+
+        def handle_restore(ev):
+            dlg.open = False
+            self.page.update()
+            self.restore_data_safe()
+
         def do_logout(ev):
             dlg.open = False
             self.page.update()
@@ -609,8 +776,30 @@ class SalesmanOrderAppPro:
             content=ft.Column(
                 tight=True,
                 width=290,
-                spacing=10,
+                spacing=8,
+                scroll=ft.ScrollMode.AUTO,
                 controls=[
+                    ft.Text("Data Backup & Restore:", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                    ft.Row(
+                        spacing=6,
+                        controls=[
+                            ft.ElevatedButton(
+                                "Backup",
+                                bgcolor=self.theme["SECONDARY"],
+                                color="white",
+                                expand=True,
+                                on_click=handle_backup,
+                            ),
+                            ft.ElevatedButton(
+                                "Restore",
+                                bgcolor=self.theme["WARNING"],
+                                color="white",
+                                expand=True,
+                                on_click=handle_restore,
+                            ),
+                        ],
+                    ),
+                    ft.Divider(height=6, color=self.theme["BORDER_COLOR"]),
                     ft.Text("Change Login Credentials:", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
                     old_pass_tf,
                     new_user_tf,
@@ -639,8 +828,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
     # --- 1. HOME SCREEN ---
     def show_home_screen(self, e=None):
         self.clear_body(scrollable=False)
@@ -752,8 +939,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
-
         # Quick Highlights
         self.cursor.execute(
             "SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1",
@@ -859,8 +1044,6 @@ class SalesmanOrderAppPro:
 
         self.body_area.controls.extend([hdr, stats_grid, highlights_card, actions_col, clock_card, bottom_blue_shape])
         self.page.update()
-
-
     # --- DAILY NOTES (NOTEPAD) SCREEN ---
     def open_view_note_dialog(self, nid, title, content, ndate):
         def close_dlg(ev):
@@ -950,8 +1133,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -1105,6 +1286,7 @@ class SalesmanOrderAppPro:
             self.show_daily_notes_screen()
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
+
     # --- MANAGE SHOPS SCREEN (With Edit Option) ---
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
@@ -1150,6 +1332,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -1286,6 +1469,7 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
+
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
@@ -1908,6 +2092,47 @@ class SalesmanOrderAppPro:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
+    # --- 3. ORDERS LIST SCREEN (Total Orders + Fixed Alignment) ---
+    def print_all_memos_for_date(self, target_date):
+        self.cursor.execute(
+            "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
+            (target_date,),
+        )
+        shops = [r[0] for r in self.cursor.fetchall()]
+        if not shops:
+            self.show_snack(f"No orders found on {target_date} to print.", is_error=True)
+            return
+
+        all_receipts = []
+        for sname in shops:
+            self.cursor.execute(
+                "SELECT product_name, quantity, total_price, shop_phone, shop_address FROM orders WHERE shop_name=? AND order_date=?",
+                (sname, target_date),
+            )
+            items = self.cursor.fetchall()
+            if not items:
+                continue
+            s_phone = items[0][3] or "N/A"
+            s_addr = items[0][4] or "N/A"
+            s_total = sum(x[2] for x in items)
+
+            block = [
+                "================================",
+                f"ORDER MEMO - {target_date}",
+                f"Shop: {sname}",
+                f"Phone: {s_phone}",
+                f"Addr: {s_addr}",
+                "--------------------------------",
+            ]
+            for pname, qty, tprice, _, _ in items:
+                block.append(f"{pname} x{qty} = Tk.{tprice:,.0f}")
+            block.append("--------------------------------")
+            block.append(f"TOTAL BILL: Tk.{s_total:,.0f}")
+            block.append("================================")
+            all_receipts.append("\n".join(block))
+
+        final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
+        self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.orders_filter_date = selected_date
@@ -2090,6 +2315,7 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
         for oid, pname, qty, tprice, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
             qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
@@ -2178,7 +2404,6 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
-
     # --- 4. GODOWN SUMMARY SCREEN ---
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
