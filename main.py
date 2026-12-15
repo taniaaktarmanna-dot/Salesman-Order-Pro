@@ -64,6 +64,7 @@ class SalesmanOrderAppPro:
 
         self.is_dark_mode = False
         self.theme = LIGHT_THEME
+        self.is_logged_in = False
 
         # State Variables
         self.cart = []
@@ -84,8 +85,7 @@ class SalesmanOrderAppPro:
         self.init_db()
         self.apply_theme()
         self.setup_layout()
-        self.show_home_screen()
-
+        self.show_login_screen()
     def apply_theme(self):
         self.theme = DARK_THEME if self.is_dark_mode else LIGHT_THEME
         self.page.bgcolor = self.theme["BG_COLOR"]
@@ -94,7 +94,10 @@ class SalesmanOrderAppPro:
     def toggle_dark_mode(self, e=None):
         self.is_dark_mode = not self.is_dark_mode
         self.apply_theme()
-        self.show_home_screen()
+        if self.is_logged_in:
+            self.show_home_screen()
+        else:
+            self.show_login_screen()
 
     def get_db_path(self):
         storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
@@ -102,9 +105,25 @@ class SalesmanOrderAppPro:
             os.makedirs(storage_dir, exist_ok=True)
             return os.path.join(storage_dir, "salesman_orders.db")
         return "salesman_orders.db"
+
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
+
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS admin_auth (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL,
+                password TEXT NOT NULL
+            )
+        """)
+
+        self.cursor.execute("SELECT COUNT(*) FROM admin_auth")
+        if self.cursor.fetchone()[0] == 0:
+            self.cursor.execute(
+                "INSERT INTO admin_auth (username, password) VALUES (?, ?)",
+                ("admin", "1234"),
+            )
 
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS products (
@@ -146,6 +165,7 @@ class SalesmanOrderAppPro:
             )
         """)
         self.conn.commit()
+
         # Auto-fix missing columns
         self.cursor.execute("PRAGMA table_info(orders)")
         existing_cols = [col[1] for col in self.cursor.fetchall()]
@@ -194,6 +214,7 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
+
     # --- Bluetooth Thermal Printer ---
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
@@ -243,6 +264,8 @@ class SalesmanOrderAppPro:
             pass
 
         self.show_print_preview_dialog(f"{title} (RawBT)", receipt_text)
+
+
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -293,6 +316,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
 
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
@@ -368,6 +392,7 @@ class SalesmanOrderAppPro:
         dlg.open = True
         self.page.update()
 
+
     # --- Navigation & Layout ---
     def setup_layout(self):
         self.page.add(
@@ -426,13 +451,203 @@ class SalesmanOrderAppPro:
         self.body_area.controls.clear()
         self.body_area.scroll = ft.ScrollMode.AUTO if scrollable else None
 
+
+    # --- LOGIN SCREEN (No Scroll / Frozen) ---
+    def show_login_screen(self, e=None):
+        self.is_logged_in = False
+        self.nav_bar.controls.clear()
+        self.clear_body(scrollable=False)
+
+        top_bar = ft.Container(
+            padding=ft.padding.only(left=15, right=15, top=8),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.END,
+                controls=[
+                    ft.IconButton(
+                        icon=ft.Icons.WB_SUNNY if self.is_dark_mode else ft.Icons.NIGHTLIGHT_ROUND,
+                        icon_color="#FBBF24" if self.is_dark_mode else "#1E3A8A",
+                        icon_size=26,
+                        tooltip="Switch Theme",
+                        on_click=self.toggle_dark_mode,
+                    ),
+                ],
+            ),
+        )
+
+        u_tf = ft.TextField(
+            label="Username",
+            prefix_icon=ft.Icons.PERSON,
+            bgcolor=self.theme["ENTRY_BG"],
+            border_color=self.theme["BORDER_COLOR"],
+            text_size=14,
+        )
+        p_tf = ft.TextField(
+            label="Password",
+            prefix_icon=ft.Icons.LOCK,
+            password=True,
+            can_reveal_password=True,
+            bgcolor=self.theme["ENTRY_BG"],
+            border_color=self.theme["BORDER_COLOR"],
+            text_size=14,
+        )
+
+        def do_login(ev):
+            u_val = u_tf.value.strip()
+            p_val = p_tf.value.strip()
+            if not u_val or not p_val:
+                self.show_snack("Enter both Username and Password!", is_error=True)
+                return
+
+            self.cursor.execute(
+                "SELECT id FROM admin_auth WHERE username=? AND password=?",
+                (u_val, p_val),
+            )
+            if self.cursor.fetchone():
+                self.is_logged_in = True
+                self.show_home_screen()
+                self.show_snack("Login Successful!")
+            else:
+                self.show_snack("Invalid Username or Password!", is_error=True)
+
+        title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
+        login_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=22),
+            padding=22,
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+            border_radius=12,
+            content=ft.Column(
+                spacing=14,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(ft.Icons.LOCK_PERSON, size=48, color=title_fg),
+                    ft.Text("Easy Order", size=22, weight=ft.FontWeight.BOLD, color=title_fg),
+                    ft.Text("Admin Login", size=12, color=self.theme["TEXT_MUTED"]),
+                    u_tf,
+                    p_tf,
+                    ft.ElevatedButton(
+                        "Login",
+                        bgcolor=self.theme["PRIMARY"],
+                        color="white",
+                        width=320,
+                        on_click=do_login,
+                    ),
+                ],
+            ),
+        )
+
+        center_box = ft.Container(
+            expand=True,
+            alignment=ft.alignment.center,
+            content=login_card,
+        )
+
+        self.body_area.controls.extend([top_bar, center_box])
+        self.page.update()
+
+
+    # --- SETTINGS DIALOG (Change Username/Password & Logout) ---
+    def open_settings_dialog(self, e=None):
+        self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
+        row = self.cursor.fetchone()
+        cur_user = row[0] if row else "admin"
+
+        old_pass_tf = ft.TextField(
+            label="Old Password *",
+            password=True,
+            can_reveal_password=True,
+            text_size=13,
+        )
+        new_user_tf = ft.TextField(
+            label="New Username *",
+            value=cur_user,
+            text_size=13,
+        )
+        new_pass_tf = ft.TextField(
+            label="New Password *",
+            password=True,
+            can_reveal_password=True,
+            text_size=13,
+        )
+
+        def save_credentials(ev):
+            old_p = old_pass_tf.value.strip()
+            new_u = new_user_tf.value.strip()
+            new_p = new_pass_tf.value.strip()
+
+            if not old_p or not new_u or not new_p:
+                self.show_snack("Please fill all fields!", is_error=True)
+                return
+
+            self.cursor.execute("SELECT id, password FROM admin_auth LIMIT 1")
+            auth_row = self.cursor.fetchone()
+            if not auth_row or auth_row[1] != old_p:
+                self.show_snack("Old password is incorrect!", is_error=True)
+                return
+
+            self.cursor.execute(
+                "UPDATE admin_auth SET username=?, password=? WHERE id=?",
+                (new_u, new_p, auth_row[0]),
+            )
+            self.conn.commit()
+            dlg.open = False
+            self.page.update()
+            self.show_snack("Username & Password updated!")
+
+        def do_logout(ev):
+            dlg.open = False
+            self.page.update()
+            self.show_login_screen()
+            self.show_snack("Logged out successfully!")
+
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        dlg = ft.AlertDialog(
+            title=ft.Text("Admin Settings", weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                width=290,
+                spacing=10,
+                controls=[
+                    ft.Text("Change Login Credentials:", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                    old_pass_tf,
+                    new_user_tf,
+                    new_pass_tf,
+                    ft.ElevatedButton(
+                        "Update Login Info",
+                        bgcolor=self.theme["ACCENT"],
+                        color="white",
+                        width=290,
+                        on_click=save_credentials,
+                    ),
+                    ft.Divider(height=6, color=self.theme["BORDER_COLOR"]),
+                    ft.ElevatedButton(
+                        "Logout / Lock App",
+                        bgcolor=self.theme["DANGER"],
+                        color="white",
+                        width=290,
+                        on_click=do_logout,
+                    ),
+                ],
+            ),
+            actions=[
+                ft.TextButton("Close", on_click=close_dlg),
+            ],
+        )
+        self.page.overlay.append(dlg)
+        dlg.open = True
+        self.page.update()
+
+
     # --- 1. HOME SCREEN ---
     def show_home_screen(self, e=None):
         self.clear_body(scrollable=False)
         self.update_nav_bar("Home")
         today = datetime.now().strftime("%Y-%m-%d")
 
-        # Header + Dark Mode Toggle
+        # Header + Dark Mode & Settings Icons
         hdr = ft.Container(
             padding=ft.padding.only(left=15, right=15, top=8, bottom=0),
             content=ft.Row(
@@ -454,11 +669,24 @@ class SalesmanOrderAppPro:
                             ),
                         ],
                     ),
-                    ft.IconButton(
-                        icon=ft.Icons.WB_SUNNY if self.is_dark_mode else ft.Icons.NIGHTLIGHT_ROUND,
-                        icon_color="#FBBF24" if self.is_dark_mode else "#1E3A8A",
-                        icon_size=26,
-                        on_click=self.toggle_dark_mode,
+                    ft.Row(
+                        spacing=2,
+                        controls=[
+                            ft.IconButton(
+                                icon=ft.Icons.WB_SUNNY if self.is_dark_mode else ft.Icons.NIGHTLIGHT_ROUND,
+                                icon_color="#FBBF24" if self.is_dark_mode else "#1E3A8A",
+                                icon_size=24,
+                                tooltip="Theme",
+                                on_click=self.toggle_dark_mode,
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.SETTINGS,
+                                icon_color="#60A5FA" if self.is_dark_mode else "#1E3A8A",
+                                icon_size=24,
+                                tooltip="Admin Settings",
+                                on_click=self.open_settings_dialog,
+                            ),
+                        ],
                     ),
                 ],
             ),
@@ -524,6 +752,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
 
         # Quick Highlights
         self.cursor.execute(
@@ -631,6 +860,7 @@ class SalesmanOrderAppPro:
         self.body_area.controls.extend([hdr, stats_grid, highlights_card, actions_col, clock_card, bottom_blue_shape])
         self.page.update()
 
+
     # --- DAILY NOTES (NOTEPAD) SCREEN ---
     def open_view_note_dialog(self, nid, title, content, ndate):
         def close_dlg(ev):
@@ -720,6 +950,8 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
+
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -1054,7 +1286,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
@@ -1428,6 +1659,7 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
+
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -1520,6 +1752,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
+
     def update_cart_qty(self, name, price, delta, qty_txt, top_cart_txt):
         found = False
         for item in self.cart:
@@ -1675,7 +1908,6 @@ class SalesmanOrderAppPro:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
-
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.orders_filter_date = selected_date
@@ -1858,7 +2090,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         for oid, pname, qty, tprice, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
             qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
@@ -1947,6 +2178,7 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
+
     # --- 4. GODOWN SUMMARY SCREEN ---
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
