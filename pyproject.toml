@@ -1,6 +1,6 @@
 [project]
 name = "easy-order"
-version = "8.4.0"
+version = "8.5.0"
 description = "Easy Order"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -13,6 +13,11 @@ org = "com.salesman"
 product = "Easy Order"
 company = "Salesman"
 copyright = "Copyright (C) 2026"
+
+[tool.flet.splash]
+color = "#0E1B4D"
+dark_color = "#0E1B4D"
+android = true
 
 [tool.flet.android]
 permissions = [
