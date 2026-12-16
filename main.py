@@ -86,7 +86,12 @@ class SalesmanOrderAppPro:
         self.init_db()
         self.apply_theme()
         self.setup_layout()
-        self.show_login_screen()
+
+        if self.get_login_required():
+            self.show_login_screen()
+        else:
+            self.is_logged_in = True
+            self.show_home_screen()
     def apply_theme(self):
         self.theme = DARK_THEME if self.is_dark_mode else LIGHT_THEME
         self.page.bgcolor = self.theme["BG_COLOR"]
@@ -107,9 +112,34 @@ class SalesmanOrderAppPro:
             return os.path.join(storage_dir, "salesman_orders.db")
         return "salesman_orders.db"
 
+    def get_login_required(self):
+        try:
+            self.cursor.execute("SELECT value FROM app_settings WHERE key='login_required'")
+            row = self.cursor.fetchone()
+            return (row[0] == "1") if row else False
+        except Exception:
+            return False
+
+    def set_login_required(self, required: bool):
+        val = "1" if required else "0"
+        self.cursor.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('login_required', ?)",
+            (val,),
+        )
+        self.conn.commit()
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
+
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            )
+        """)
+        self.cursor.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('login_required', '0')"
+        )
 
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS admin_auth (
@@ -166,7 +196,6 @@ class SalesmanOrderAppPro:
             )
         """)
         self.conn.commit()
-
         # Auto-fix missing columns
         self.cursor.execute("PRAGMA table_info(orders)")
         existing_cols = [col[1] for col in self.cursor.fetchall()]
@@ -215,7 +244,6 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
-
     # --- Bluetooth Thermal Printer ---
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
@@ -265,7 +293,6 @@ class SalesmanOrderAppPro:
             pass
 
         self.show_print_preview_dialog(f"{title} (RawBT)", receipt_text)
-
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -316,7 +343,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
             dt = datetime.strptime(current_date_str, "%Y-%m-%d")
@@ -390,7 +416,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     # --- Navigation & Layout ---
     def setup_layout(self):
         self.page.add(
@@ -448,8 +473,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.clear()
         self.body_area.controls.clear()
         self.body_area.scroll = ft.ScrollMode.AUTO if scrollable else None
-
-
     # --- LOGIN SCREEN (No Scroll / Frozen) ---
     def show_login_screen(self, e=None):
         self.is_logged_in = False
@@ -542,8 +565,6 @@ class SalesmanOrderAppPro:
 
         self.body_area.controls.extend([top_bar, center_box])
         self.page.update()
-
-
     # --- SAFE JSON BACKUP & RESTORE ---
     def _get_backup_dir(self):
         b_dir = "/storage/emulated/0/Download/Easy_Order_Backup"
@@ -704,27 +725,82 @@ class SalesmanOrderAppPro:
             "Restore this backup now?",
             apply_restore,
         )
+    # --- COMPACT ADMIN SETTINGS POPUP WITH CUSTOM PILL TOGGLE SWITCH ---
     def open_settings_dialog(self, e=None):
         self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
         row = self.cursor.fetchone()
         cur_user = row[0] if row else "admin"
 
+        login_state = [self.get_login_required()]
+
+        # Custom Pill Switch (100% compatible with all Flet versions)
+        knob_color = "#FFFFFF" if self.is_dark_mode else "#111827"
+        track_border = "#FFFFFF" if self.is_dark_mode else "#111827"
+
+        switch_knob = ft.Container(
+            width=18,
+            height=18,
+            border_radius=9,
+            bgcolor="white" if login_state[0] else knob_color,
+        )
+        switch_row = ft.Row(
+            alignment=ft.MainAxisAlignment.END if login_state[0] else ft.MainAxisAlignment.START,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[switch_knob],
+        )
+        switch_pill = ft.Container(
+            width=50,
+            height=26,
+            border_radius=13,
+            padding=ft.padding.symmetric(horizontal=3),
+            bgcolor=self.theme["ACCENT"] if login_state[0] else "transparent",
+            border=ft.border.all(2, self.theme["ACCENT"] if login_state[0] else track_border),
+            content=switch_row,
+        )
+        switch_status_txt = ft.Text(
+            "ON" if login_state[0] else "OFF",
+            size=11,
+            weight=ft.FontWeight.BOLD,
+            color=self.theme["ACCENT"] if login_state[0] else self.theme["TEXT_MUTED"],
+        )
+
+        def on_toggle_login(ev):
+            login_state[0] = not login_state[0]
+            self.set_login_required(login_state[0])
+            is_on = login_state[0]
+
+            switch_row.alignment = ft.MainAxisAlignment.END if is_on else ft.MainAxisAlignment.START
+            switch_pill.bgcolor = self.theme["ACCENT"] if is_on else "transparent"
+            switch_pill.border = ft.border.all(2, self.theme["ACCENT"] if is_on else track_border)
+            switch_knob.bgcolor = "white" if is_on else knob_color
+            switch_status_txt.value = "ON" if is_on else "OFF"
+            switch_status_txt.color = self.theme["ACCENT"] if is_on else self.theme["TEXT_MUTED"]
+            self.page.update()
+
+        switch_pill.on_click = on_toggle_login
+        # Compact TextFields
         old_pass_tf = ft.TextField(
             label="Old Password *",
             password=True,
             can_reveal_password=True,
-            text_size=13,
+            text_size=12,
+            height=38,
+            content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
         new_user_tf = ft.TextField(
             label="New Username *",
             value=cur_user,
-            text_size=13,
+            text_size=12,
+            height=38,
+            content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
         new_pass_tf = ft.TextField(
             label="New Password *",
             password=True,
             can_reveal_password=True,
-            text_size=13,
+            text_size=12,
+            height=38,
+            content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
 
         def save_credentials(ev):
@@ -771,54 +847,69 @@ class SalesmanOrderAppPro:
             dlg.open = False
             self.page.update()
 
+        def compact_btn(label, bg, fn):
+            return ft.Container(
+                expand=True,
+                height=34,
+                bgcolor=bg,
+                border_radius=6,
+                alignment=ft.alignment.center,
+                on_click=fn,
+                content=ft.Text(label, color="white", size=12, weight=ft.FontWeight.BOLD),
+            )
+        login_switch_box = ft.Container(
+            padding=ft.padding.symmetric(horizontal=10, vertical=6),
+            bgcolor=self.theme["BG_COLOR"],
+            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+            border_radius=8,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Column(
+                        spacing=1,
+                        expand=True,
+                        controls=[
+                            ft.Text("App Lock / Login", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                            ft.Text("OFF = Direct Open, ON = Ask Login", size=10, color=self.theme["TEXT_MUTED"]),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=6,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[switch_status_txt, switch_pill],
+                    ),
+                ],
+            ),
+        )
+
         dlg = ft.AlertDialog(
-            title=ft.Text("Admin Settings", weight=ft.FontWeight.BOLD),
+            titlePadding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            contentPadding=ft.padding.symmetric(horizontal=16, vertical=6),
+            actionsPadding=ft.padding.only(left=16, right=16, top=2, bottom=8),
+            title=ft.Text("Admin Settings", size=16, weight=ft.FontWeight.BOLD),
             content=ft.Column(
                 tight=True,
                 width=290,
-                spacing=8,
+                spacing=6,
                 scroll=ft.ScrollMode.AUTO,
                 controls=[
-                    ft.Text("Data Backup & Restore:", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                    login_switch_box,
+                    ft.Text("Data Backup & Restore:", size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
                     ft.Row(
                         spacing=6,
                         controls=[
-                            ft.ElevatedButton(
-                                "Backup",
-                                bgcolor=self.theme["SECONDARY"],
-                                color="white",
-                                expand=True,
-                                on_click=handle_backup,
-                            ),
-                            ft.ElevatedButton(
-                                "Restore",
-                                bgcolor=self.theme["WARNING"],
-                                color="white",
-                                expand=True,
-                                on_click=handle_restore,
-                            ),
+                            compact_btn("Backup", self.theme["SECONDARY"], handle_backup),
+                            compact_btn("Restore", self.theme["WARNING"], handle_restore),
                         ],
                     ),
-                    ft.Divider(height=6, color=self.theme["BORDER_COLOR"]),
-                    ft.Text("Change Login Credentials:", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                    ft.Divider(height=4, color=self.theme["BORDER_COLOR"]),
+                    ft.Text("Change Login Credentials:", size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
                     old_pass_tf,
                     new_user_tf,
                     new_pass_tf,
-                    ft.ElevatedButton(
-                        "Update Login Info",
-                        bgcolor=self.theme["ACCENT"],
-                        color="white",
-                        width=290,
-                        on_click=save_credentials,
-                    ),
-                    ft.Divider(height=6, color=self.theme["BORDER_COLOR"]),
-                    ft.ElevatedButton(
-                        "Logout / Lock App",
-                        bgcolor=self.theme["DANGER"],
-                        color="white",
-                        width=290,
-                        on_click=do_logout,
-                    ),
+                    ft.Row(controls=[compact_btn("Update Login Info", self.theme["ACCENT"], save_credentials)]),
+                    ft.Row(controls=[compact_btn("Logout / Lock App", self.theme["DANGER"], do_logout)]),
                 ],
             ),
             actions=[
@@ -878,7 +969,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         # Fetch Today's Stats
         self.cursor.execute(
             "SELECT SUM(total_price), COUNT(DISTINCT shop_name), SUM(quantity), COUNT(DISTINCT product_name) FROM orders WHERE order_date=?",
@@ -1286,7 +1376,6 @@ class SalesmanOrderAppPro:
             self.show_daily_notes_screen()
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
-
     # --- MANAGE SHOPS SCREEN (With Edit Option) ---
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
@@ -1332,7 +1421,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -1389,7 +1477,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         self.cursor.execute("SELECT id, name, phone, address FROM shops ORDER BY name")
         saved_shops = self.cursor.fetchall()
 
@@ -1469,7 +1556,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
@@ -1518,7 +1604,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def show_manage_products_screen(self, e=None):
         self.clear_body()
 
@@ -1574,7 +1659,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         self.cursor.execute("SELECT id, name, price, category FROM products ORDER BY category, name")
         all_prods = self.cursor.fetchall()
 
@@ -1646,7 +1730,6 @@ class SalesmanOrderAppPro:
             self.show_manage_products_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
-
     # --- 2. ORDER SCREEN & SHOP SELECTOR ---
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address FROM shops ORDER BY name")
@@ -1703,7 +1786,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         refresh_shops()
-
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -1742,7 +1824,6 @@ class SalesmanOrderAppPro:
             self.shop_phone = p
             self.shop_address = a
             self.show_order_screen()
-
         tf_name = ft.TextField(
             label="Shop Name *",
             value=self.shop_name,
@@ -1795,7 +1876,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         cat_lbl_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cat_hdr = ft.Container(
             padding=ft.padding.symmetric(horizontal=14, vertical=4),
@@ -1843,7 +1923,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
-
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -1886,7 +1965,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_bar, cat_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         self.cursor.execute("SELECT id, name, price FROM products WHERE category=? ORDER BY name", (category_name,))
         products = self.cursor.fetchall()
 
@@ -1958,7 +2036,6 @@ class SalesmanOrderAppPro:
         total_pcs = sum(i["qty"] for i in self.cart)
         top_cart_txt.value = f"Cart: {total_pcs} pcs"
         self.page.update()
-
     def render_cart_section(self):
         grand_total = sum(item["total"] for item in self.cart)
         total_items = sum(item["qty"] for item in self.cart)
@@ -2051,47 +2128,6 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-    # --- 3. ORDERS LIST SCREEN (Total Orders + Fixed Alignment) ---
-    def print_all_memos_for_date(self, target_date):
-        self.cursor.execute(
-            "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
-            (target_date,),
-        )
-        shops = [r[0] for r in self.cursor.fetchall()]
-        if not shops:
-            self.show_snack(f"No orders found on {target_date} to print.", is_error=True)
-            return
-
-        all_receipts = []
-        for sname in shops:
-            self.cursor.execute(
-                "SELECT product_name, quantity, total_price, shop_phone, shop_address FROM orders WHERE shop_name=? AND order_date=?",
-                (sname, target_date),
-            )
-            items = self.cursor.fetchall()
-            if not items:
-                continue
-            s_phone = items[0][3] or "N/A"
-            s_addr = items[0][4] or "N/A"
-            s_total = sum(x[2] for x in items)
-
-            block = [
-                "================================",
-                f"ORDER MEMO - {target_date}",
-                f"Shop: {sname}",
-                f"Phone: {s_phone}",
-                f"Addr: {s_addr}",
-                "--------------------------------",
-            ]
-            for pname, qty, tprice, _, _ in items:
-                block.append(f"{pname} x{qty} = Tk.{tprice:,.0f}")
-            block.append("--------------------------------")
-            block.append(f"TOTAL BILL: Tk.{s_total:,.0f}")
-            block.append("================================")
-            all_receipts.append("\n".join(block))
-
-        final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
-        self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
     # --- 3. ORDERS LIST SCREEN (Total Orders + Fixed Alignment) ---
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -2315,7 +2351,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         for oid, pname, qty, tprice, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
             qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
