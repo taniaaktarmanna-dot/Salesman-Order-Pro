@@ -725,6 +725,100 @@ class SalesmanOrderAppPro:
             "Restore this backup now?",
             apply_restore,
         )
+    def restore_data_safe(self, e=None):
+        b_dir = self._get_backup_dir()
+        latest_path = os.path.join(b_dir, "latest_backup.json")
+
+        if not os.path.exists(latest_path):
+            self.show_info_dialog(
+                "No Backup Found",
+                "No backup file found at:\nDownload/Easy_Order_Backup/latest_backup.json",
+            )
+            return
+
+        try:
+            with open(latest_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception as ex:
+            self.show_info_dialog("Invalid Backup File", f"Backup file is corrupted: {ex}")
+            return
+
+        if not isinstance(data, dict) or data.get("app") != "Easy Order":
+            self.show_info_dialog("Invalid File", "This file is not a valid Easy Order backup!")
+            return
+
+        prods = data.get("products", [])
+        shops = data.get("shops", [])
+        orders = data.get("orders", [])
+        notes = data.get("daily_notes", [])
+
+        if len(prods) == 0 and len(shops) == 0 and len(orders) == 0 and len(notes) == 0:
+            self.show_info_dialog("Empty Backup", "Backup file has 0 records! Restore cancelled to protect current data.")
+            return
+
+        b_time = data.get("backup_time", "Unknown")
+
+        def apply_restore():
+            try:
+                safety_path = os.path.join(b_dir, "auto_safety_before_restore.json")
+                with open(safety_path, "w", encoding="utf-8") as sf:
+                    json.dump(self._collect_backup_payload(), sf, ensure_ascii=False, indent=2)
+
+                if prods:
+                    self.cursor.execute("DELETE FROM products")
+                    self.cursor.executemany(
+                        "INSERT INTO products (name, price, category) VALUES (?, ?, ?)",
+                        [(p["name"], p["price"], p["category"]) for p in prods],
+                    )
+
+                if shops:
+                    self.cursor.execute("DELETE FROM shops")
+                    self.cursor.executemany(
+                        "INSERT OR IGNORE INTO shops (name, phone, address) VALUES (?, ?, ?)",
+                        [(s["name"], s.get("phone", ""), s.get("address", "")) for s in shops],
+                    )
+
+                if orders:
+                    self.cursor.execute("DELETE FROM orders")
+                    self.cursor.executemany(
+                        "INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        [
+                            (
+                                o["shop_name"],
+                                o.get("shop_phone", ""),
+                                o.get("shop_address", ""),
+                                o["product_name"],
+                                o["quantity"],
+                                o["total_price"],
+                                o["order_date"],
+                            )
+                            for o in orders
+                        ],
+                    )
+
+                if notes:
+                    self.cursor.execute("DELETE FROM daily_notes")
+                    self.cursor.executemany(
+                        "INSERT INTO daily_notes (title, content, note_date) VALUES (?, ?, ?)",
+                        [(n["title"], n["content"], n["note_date"]) for n in notes],
+                    )
+
+                self.conn.commit()
+                self.show_home_screen()
+                self.show_snack("All data restored safely!")
+            except Exception as ex:
+                self.show_info_dialog("Restore Error", f"Failed to restore: {ex}")
+
+        self.show_confirm_dialog(
+            "Confirm Restore",
+            f"Backup Date: {b_time}\n"
+            f"• Orders: {len(orders)}\n"
+            f"• Shops: {len(shops)}\n"
+            f"• Products: {len(prods)}\n"
+            f"• Notes: {len(notes)}\n\n"
+            "Restore this backup now?",
+            apply_restore,
+        )
     # --- COMPACT ADMIN SETTINGS POPUP WITH CUSTOM PILL TOGGLE SWITCH ---
     def open_settings_dialog(self, e=None):
         self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
@@ -884,9 +978,9 @@ class SalesmanOrderAppPro:
         )
 
         dlg = ft.AlertDialog(
-            titlePadding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-            contentPadding=ft.padding.symmetric(horizontal=16, vertical=6),
-            actionsPadding=ft.padding.only(left=16, right=16, top=2, bottom=8),
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=6),
+            actions_padding=ft.padding.only(left=16, right=16, top=2, bottom=8),
             title=ft.Text("Admin Settings", size=16, weight=ft.FontWeight.BOLD),
             content=ft.Column(
                 tight=True,
@@ -969,7 +1063,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         # Fetch Today's Stats
         self.cursor.execute(
             "SELECT SUM(total_price), COUNT(DISTINCT shop_name), SUM(quantity), COUNT(DISTINCT product_name) FROM orders WHERE order_date=?",
@@ -1479,7 +1572,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         self.cursor.execute("SELECT id, name, phone, address FROM shops ORDER BY name")
         saved_shops = self.cursor.fetchall()
 
@@ -1559,189 +1651,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-    # --- MANAGE SHOPS SCREEN (With Edit Option) ---
-    def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr):
-        e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
-        e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
-        e_addr = ft.TextField(label="Shop Address", value=cur_addr or "", text_size=14)
-
-        def save_changes(ev):
-            n_name = e_name.value.strip()
-            n_phone = e_phone.value.strip()
-            n_addr = e_addr.value.strip()
-            if not n_name:
-                self.show_snack("Please enter Shop Name!", is_error=True)
-                return
-            try:
-                self.cursor.execute(
-                    "UPDATE shops SET name=?, phone=?, address=? WHERE id=?",
-                    (n_name, n_phone, n_addr, sid),
-                )
-                self.conn.commit()
-                dlg.open = False
-                self.page.update()
-                self.show_snack("Shop updated successfully!")
-                self.show_manage_shops_screen()
-            except sqlite3.IntegrityError:
-                self.show_snack("This shop name already exists!", is_error=True)
-
-        def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
-
-        dlg = ft.AlertDialog(
-            title=ft.Text("Edit Shop", weight=ft.FontWeight.BOLD),
-            content=ft.Column(
-                tight=True,
-                spacing=10,
-                controls=[e_name, e_phone, e_addr],
-            ),
-            actions=[
-                ft.TextButton("Cancel", on_click=close_dlg),
-                ft.ElevatedButton("Update", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes),
-            ],
-        )
-        self.page.overlay.append(dlg)
-        dlg.open = True
-        self.page.update()
-
-    def show_manage_shops_screen(self, e=None):
-        self.clear_body()
-
-        top_nav = ft.Container(
-            padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
-            content=ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                controls=[
-                    self._back_btn(self.show_home_screen),
-                    ft.Text("Add New Shop", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                ],
-            ),
-        )
-
-        s_name = ft.TextField(label="Shop Name *", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=14)
-        s_phone = ft.TextField(label="Phone Number", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=14)
-        s_addr = ft.TextField(label="Shop Address", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=14)
-
-        def save_shop(ev):
-            name, phone, addr = s_name.value.strip(), s_phone.value.strip(), s_addr.value.strip()
-            if not name:
-                self.show_snack("Please enter Shop Name!", is_error=True)
-                return
-            try:
-                self.cursor.execute(
-                    "INSERT INTO shops (name, phone, address) VALUES (?, ?, ?)",
-                    (name, phone, addr),
-                )
-                self.conn.commit()
-                self.show_snack("Shop saved successfully!")
-                self.show_manage_shops_screen()
-            except sqlite3.IntegrityError:
-                self.show_snack("This shop name already exists!", is_error=True)
-
-        form_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15, vertical=4),
-            padding=12,
-            bgcolor=self.theme["CARD_BG"],
-            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-            border_radius=8,
-            content=ft.Column(
-                spacing=8,
-                controls=[
-                    s_name,
-                    s_phone,
-                    s_addr,
-                    ft.ElevatedButton(
-                        "Save Shop",
-                        bgcolor=self.theme["ACCENT"],
-                        color="white",
-                        width=400,
-                        on_click=save_shop,
-                    ),
-                ],
-            ),
-        )
-
-        self.cursor.execute("SELECT id, name, phone, address FROM shops ORDER BY name")
-        saved_shops = self.cursor.fetchall()
-
-        list_hdr = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15, vertical=6),
-            content=ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                controls=[
-                    ft.Text("Saved Shops List", size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                    ft.Text(f"{len(saved_shops)} Shops", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
-                ],
-            ),
-        )
-
-        self.frozen_top.controls.extend([top_nav, form_card, list_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
-        if not saved_shops:
-            self.body_area.controls.append(
-                ft.Container(
-                    padding=15,
-                    content=ft.Text("No saved shops yet.", size=12, color=self.theme["TEXT_MUTED"]),
-                )
-            )
-        else:
-            for sid, name, phone, addr in saved_shops:
-                row = ft.Container(
-                    margin=ft.margin.symmetric(horizontal=15, vertical=3),
-                    padding=ft.padding.symmetric(horizontal=10, vertical=8),
-                    bgcolor=self.theme["CARD_BG"],
-                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                    border_radius=6,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Column(
-                                spacing=2,
-                                expand=True,
-                                controls=[
-                                    ft.Text(name, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                                    ft.Text(f"{phone or 'No phone'} | {addr or 'No address'}", size=11, color=self.theme["TEXT_MUTED"]),
-                                ],
-                            ),
-                            ft.Row(
-                                spacing=4,
-                                controls=[
-                                    ft.IconButton(
-                                        icon=ft.Icons.EDIT,
-                                        icon_color="white",
-                                        bgcolor=self.theme["SECONDARY"],
-                                        icon_size=15,
-                                        width=30,
-                                        height=30,
-                                        on_click=lambda e, i=sid, n=name, p=phone, a=addr: self.open_edit_shop_dialog(i, n, p, a),
-                                    ),
-                                    ft.IconButton(
-                                        icon=ft.Icons.DELETE,
-                                        icon_color="white",
-                                        bgcolor=self.theme["DANGER"],
-                                        icon_size=15,
-                                        width=30,
-                                        height=30,
-                                        on_click=lambda e, i=sid: self.delete_shop(i),
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                )
-                self.body_area.controls.append(row)
-
-        self.page.update()
-
-    def delete_shop(self, sid):
-        def do_del():
-            self.cursor.execute("DELETE FROM shops WHERE id=?", (sid,))
-            self.conn.commit()
-            self.show_manage_shops_screen()
-
-        self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-
     # --- MANAGE PRODUCTS SCREEN ---
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
@@ -1790,7 +1699,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def show_manage_products_screen(self, e=None):
         self.clear_body()
 
@@ -1918,7 +1826,6 @@ class SalesmanOrderAppPro:
             self.show_manage_products_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
-
     # --- 2. ORDER SCREEN & SHOP SELECTOR ---
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address FROM shops ORDER BY name")
@@ -1992,7 +1899,6 @@ class SalesmanOrderAppPro:
 
         if refresh_ui:
             self.show_order_screen()
-
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -2091,7 +1997,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         search_results_col = ft.Column(spacing=4)
 
         def on_product_search(ev):
@@ -2193,7 +2098,6 @@ class SalesmanOrderAppPro:
                     )
                 )
             self.page.update()
-
         prod_search_tf = ft.TextField(
             hint_text="Quick Search Product (e.g. Oil, Rice)...",
             prefix_icon=ft.Icons.SEARCH,
@@ -2257,7 +2161,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, search_box_wrap, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
-
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -2387,7 +2290,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def refresh_cart_only(self):
         self.body_area.controls.clear()
         self.render_cart_section()
@@ -2521,7 +2423,6 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-
     # --- 3. ORDERS LIST SCREEN (Total Orders + Fixed Alignment) ---
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -2658,7 +2559,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -2747,7 +2647,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         for oid, pname, qty, tprice, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
             qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
@@ -2836,7 +2735,6 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
-
     # --- 4. GODOWN SUMMARY SCREEN ---
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
@@ -3004,4 +2902,3 @@ def main(page: ft.Page):
 
 if __name__ == "__main__":
     ft.run(main)
-
