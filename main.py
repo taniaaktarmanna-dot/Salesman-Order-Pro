@@ -5,23 +5,28 @@ import json
 import traceback
 from datetime import datetime, timedelta
 
-ft.padding = ft.Padding
-ft.margin = ft.Margin
-ft.border = ft.Border
-ft.border_radius = ft.BorderRadius
+if hasattr(ft, "Padding"):
+    ft.padding = ft.Padding
+if hasattr(ft, "Margin"):
+    ft.margin = ft.Margin
+if hasattr(ft, "Border"):
+    ft.border = ft.Border
+if hasattr(ft, "BorderRadius"):
+    ft.border_radius = ft.BorderRadius
 
 # 1. Alignment Fix
-class _AlignmentCompat(ft.Alignment):
-    center = ft.Alignment(0, 0)
+if hasattr(ft, "Alignment"):
+    class _AlignmentCompat(ft.Alignment):
+        center = ft.Alignment(0, 0)
+    ft.alignment = _AlignmentCompat
 
-ft.alignment = _AlignmentCompat
-
-# 2. ElevatedButton Fix
+# 2. ElevatedButton Fix (Crash-Safe)
 if not hasattr(ft, "ElevatedButton"):
-    class _ElevatedButtonCompat(ft.Button):
+    _BaseBtn = getattr(ft, "Button", getattr(ft, "FilledButton", ft.Container))
+    class _ElevatedButtonCompat(_BaseBtn):
         def __init__(self, text=None, **kwargs):
             if text is not None and "content" not in kwargs:
-                kwargs["content"] = text
+                kwargs["content"] = ft.Text(text) if _BaseBtn is ft.Container else text
             super().__init__(**kwargs)
     ft.ElevatedButton = _ElevatedButtonCompat
 # --- Color Palettes (Light & Eye-Comfort Dark) ---
@@ -118,8 +123,11 @@ class SalesmanOrderAppPro:
     def get_db_path(self):
         storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
         if storage_dir:
-            os.makedirs(storage_dir, exist_ok=True)
-            return os.path.join(storage_dir, "salesman_orders.db")
+            try:
+                os.makedirs(storage_dir, exist_ok=True)
+                return os.path.join(storage_dir, "salesman_orders.db")
+            except Exception:
+                pass
         return "salesman_orders.db"
 
     def get_setting(self, key, default_val):
@@ -327,7 +335,6 @@ class SalesmanOrderAppPro:
         cmds.append(f"BT /F2 10 Tf 415 {y} Td (QTY) Tj ET")
         cmds.append(f"BT /F2 10 Tf 475 {y} Td (AMOUNT) Tj ET")
         y -= 24
-
         cmds.append("0.12 0.16 0.22 rg")
         for idx, (p_name, rate_str, qty_str, amt_str) in enumerate(table_rows, start=1):
             if y < 110:
@@ -501,7 +508,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
         print_dir = "/storage/emulated/0/Download/Salesman_Print"
         try:
@@ -517,6 +523,7 @@ class SalesmanOrderAppPro:
             pass
 
         self.show_print_preview_dialog(f"{title} / Share", receipt_text)
+
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -649,6 +656,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
     # --- Navigation & Layout (Top Blue Bar + Bottom Navigation Bar) ---
     def setup_layout(self):
         self.page.add(
@@ -1662,6 +1670,7 @@ class SalesmanOrderAppPro:
         dlg.open = True
         self.page.update()
 
+
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -1817,6 +1826,7 @@ class SalesmanOrderAppPro:
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
 
+
     # --- MANAGE SHOPS SCREEN (Area/Route + Avatar + Direct Call) ---
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
@@ -1867,7 +1877,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
 
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
@@ -1929,6 +1938,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
 
         self.cursor.execute("SELECT id, name, phone, address, area FROM shops ORDER BY name")
         all_saved_shops = self.cursor.fetchall()
@@ -2475,7 +2485,6 @@ class SalesmanOrderAppPro:
             ),
         )
 
-
         search_results_col = ft.Column(spacing=4)
 
         def on_product_search(ev):
@@ -2579,7 +2588,6 @@ class SalesmanOrderAppPro:
                 )
             self.page.update()
 
-
         prod_search_tf = ft.TextField(
             hint_text="Quick Search Product (e.g. Oil, Rice)...",
             prefix_icon=ft.Icons.SEARCH,
@@ -2632,7 +2640,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, search_box_wrap, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
-
 
     def show_category_products_page(self, category_name):
         self.clear_body()
@@ -2776,7 +2783,6 @@ class SalesmanOrderAppPro:
 
         self.page.update()
 
-
     def refresh_cart_only(self):
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
@@ -2877,7 +2883,6 @@ class SalesmanOrderAppPro:
                 )
             )
             return
-
 
         item_price_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cart_items_col = ft.Column(spacing=6)
@@ -2982,7 +2987,6 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-
 
     # --- 3. ORDERS LIST SCREEN (Avatar Badge + Discount-Adjusted Total) ---
     def print_all_memos_for_date(self, target_date):
@@ -3243,7 +3247,6 @@ class SalesmanOrderAppPro:
             ),
         )
 
-        # Receipt-Style Memo Header with Call, PDF & Print Buttons
         shop_hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         info_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=16, vertical=4),
@@ -3644,5 +3647,8 @@ def main(page: ft.Page):
         page.update()
 
 if __name__ == "__main__":
-    ft.run(main)
+    if hasattr(ft, "app"):
+        ft.app(target=main)
+    elif hasattr(ft, "run"):
+        ft.run(main)
 
