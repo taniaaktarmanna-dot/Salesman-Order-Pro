@@ -299,235 +299,6 @@ class SalesmanOrderAppPro:
             )
             self.conn.commit()
 
-    def _find_bangla_font(self):
-        base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
-        candidates = [
-            os.path.join(base_dir, "assets", "font.ttf"),
-            os.path.join(base_dir, "font.ttf"),
-            os.path.join(os.getcwd(), "assets", "font.ttf"),
-            os.path.join(os.getcwd(), "font.ttf"),
-            "/storage/emulated/0/Download/font.ttf",
-            "/storage/emulated/0/Download/Kalpurush.ttf",
-        ]
-        for path in candidates:
-            if path and os.path.isfile(path) and os.path.getsize(path) > 10000:
-                return path
-        return None
-
-    def _pdf_escape(self, text):
-        safe = "".join(c if 32 <= ord(c) < 127 else "?" for c in str(text))
-        return safe.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-
-    def _get_pdf_dir(self):
-        p_dir = "/storage/emulated/0/Download/Easy_Order_PDF"
-        try:
-            os.makedirs(p_dir, exist_ok=True)
-            return p_dir
-        except Exception:
-            fallback = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
-            os.makedirs(fallback, exist_ok=True)
-            return fallback
-
-    def _create_native_bangla_pdf(self, out_path, font_path, header_title, meta_lines, table_rows, footer_lines):
-        from fpdf import FPDF
-
-        pdf = FPDF(orientation="P", unit="mm", format="A5")
-        pdf.set_auto_page_break(auto=True, margin=10)
-        pdf.set_margins(8, 8, 8)
-        pdf.add_page()
-
-        pdf.add_font("BanglaFont", style="", fname=font_path)
-        pdf.add_font("BanglaFont", style="B", fname=font_path)
-        try:
-            pdf.set_text_shaping(use_shaping_engine=True)
-        except Exception:
-            pass
-
-        # Chrome-style Rounded Navy Header Banner (Width 132mm on 148mm A5)
-        pdf.set_fill_color(30, 58, 138)
-        try:
-            pdf.rect(8, 8, 132, 20, style="F", round_corners=True, corner_radius=3)
-        except Exception:
-            pdf.rect(8, 8, 132, 20, style="F")
-
-        pdf.set_text_color(255, 255, 255)
-        pdf.set_xy(13, 11)
-        pdf.set_font("BanglaFont", style="B", size=14)
-        pdf.cell(122, 7, "EASY ORDER", new_x="LMARGIN", new_y="NEXT")
-        pdf.set_x(13)
-        pdf.set_font("BanglaFont", style="", size=9.5)
-        pdf.cell(122, 5, str(header_title), new_x="LMARGIN", new_y="NEXT")
-
-        # Meta Info Lines
-        pdf.set_y(31)
-        pdf.set_text_color(31, 41, 55)
-        pdf.set_font("BanglaFont", style="", size=9.5)
-        for m_line in meta_lines:
-            pdf.set_x(9)
-            pdf.cell(130, 5.5, str(m_line), new_x="LMARGIN", new_y="NEXT")
-
-        pdf.ln(2.5)
-        # Compact Table Header (Total 132mm: 10 + 64 + 21 + 13 + 24)
-        pdf.set_fill_color(232, 240, 252)
-        pdf.set_text_color(30, 58, 138)
-        pdf.set_font("BanglaFont", style="B", size=9.5)
-        pdf.set_x(8)
-        pdf.cell(10, 7.5, "SL", border="B", align="C", fill=True)
-        pdf.cell(64, 7.5, "Product / বিবরণ", border="B", align="L", fill=True)
-        pdf.cell(21, 7.5, "Rate", border="B", align="R", fill=True)
-        pdf.cell(13, 7.5, "Qty", border="B", align="C", fill=True)
-        pdf.cell(24, 7.5, "Amount", border="B", align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
-
-        # Table Rows
-        pdf.set_text_color(31, 41, 55)
-        pdf.set_font("BanglaFont", style="", size=9.5)
-        pdf.set_draw_color(225, 228, 232)
-        for idx, (p_name, rate_str, qty_str, amt_str) in enumerate(table_rows, start=1):
-            pdf.set_x(8)
-            disp_name = (str(p_name)[:32] + "..") if len(str(p_name)) > 34 else str(p_name)
-            pdf.cell(10, 7, str(idx), border="B", align="C")
-            pdf.cell(64, 7, disp_name, border="B", align="L")
-            pdf.cell(21, 7, str(rate_str), border="B", align="R")
-            pdf.cell(13, 7, str(qty_str), border="B", align="C")
-            pdf.cell(24, 7, str(amt_str), border="B", align="R", new_x="LMARGIN", new_y="NEXT")
-
-        pdf.ln(3.5)
-        # Chrome-style Green Summary Box
-        for f_idx, f_line in enumerate(footer_lines):
-            is_last = f_idx == len(footer_lines) - 1
-            pdf.set_x(8)
-            if is_last:
-                pdf.set_fill_color(236, 253, 245)
-                pdf.set_text_color(5, 120, 87)
-                pdf.set_font("BanglaFont", style="B", size=10.5)
-                pdf.cell(132, 8.5, str(f_line) + "  ", border=0, align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
-            else:
-                pdf.set_text_color(31, 41, 55)
-                pdf.set_font("BanglaFont", style="", size=9.5)
-                pdf.cell(132, 6, str(f_line) + "  ", border=0, align="R", new_x="LMARGIN", new_y="NEXT")
-
-        pdf.ln(3)
-        pdf.set_x(9)
-        pdf.set_text_color(115, 128, 148)
-        pdf.set_font("BanglaFont", style="", size=7.5)
-        pdf.cell(130, 5, "Generated by Easy Order Mobile App", align="L")
-
-        pdf.output(out_path)
-
-    def create_invoice_pdf(self, filename, header_title, meta_lines, table_rows, footer_lines):
-        pdf_dir = self._get_pdf_dir()
-        safe_name = "".join(c if c.isalnum() or c in ("_", "-", ".") else "_" for c in filename)
-        out_path = os.path.join(pdf_dir, safe_name)
-
-        font_path = self._find_bangla_font()
-        if font_path:
-            try:
-                self._create_native_bangla_pdf(out_path, font_path, header_title, meta_lines, table_rows, footer_lines)
-                return out_path, safe_name
-            except Exception as pdf_ex:
-                self.show_snack(f"PDF Font Note: {pdf_ex}", is_error=True)
-
-        pages_cmds = []
-        cmds = []
-
-        def start_page():
-            nonlocal cmds
-            cmds = []
-            cmds.append("0.118 0.227 0.541 rg 36 742 523 64 re f")
-            cmds.append("1 1 1 rg BT /F2 17 Tf 50 778 Td (EASY ORDER) Tj ET")
-            cmds.append(f"1 1 1 rg BT /F1 11 Tf 50 758 Td ({self._pdf_escape(header_title)}) Tj ET")
-
-        start_page()
-        y = 720
-        cmds.append("0.12 0.16 0.22 rg")
-        for m_line in meta_lines:
-            cmds.append(f"BT /F1 10 Tf 42 {y} Td ({self._pdf_escape(m_line)}) Tj ET")
-            y -= 15
-
-        y -= 6
-        cmds.append(f"0.91 0.94 0.99 rg 36 {y - 6} 523 22 re f")
-        cmds.append("0.118 0.227 0.541 rg")
-        cmds.append(f"BT /F2 10 Tf 44 {y} Td (SL) Tj ET")
-        cmds.append(f"BT /F2 10 Tf 75 {y} Td (PRODUCT DESCRIPTION) Tj ET")
-        cmds.append(f"BT /F2 10 Tf 335 {y} Td (RATE) Tj ET")
-        cmds.append(f"BT /F2 10 Tf 415 {y} Td (QTY) Tj ET")
-        cmds.append(f"BT /F2 10 Tf 475 {y} Td (AMOUNT) Tj ET")
-        y -= 24
-        cmds.append("0.12 0.16 0.22 rg")
-        for idx, (p_name, rate_str, qty_str, amt_str) in enumerate(table_rows, start=1):
-            if y < 110:
-                pages_cmds.append("\n".join(cmds))
-                start_page()
-                y = 715
-                cmds.append("0.12 0.16 0.22 rg")
-
-            short_name = (p_name[:38] + "..") if len(p_name) > 40 else p_name
-            cmds.append(f"BT /F1 10 Tf 44 {y} Td ({idx}) Tj ET")
-            cmds.append(f"BT /F1 10 Tf 75 {y} Td ({self._pdf_escape(short_name)}) Tj ET")
-            cmds.append(f"BT /F1 10 Tf 335 {y} Td ({self._pdf_escape(rate_str)}) Tj ET")
-            cmds.append(f"BT /F1 10 Tf 415 {y} Td ({self._pdf_escape(qty_str)}) Tj ET")
-            cmds.append(f"BT /F1 10 Tf 475 {y} Td ({self._pdf_escape(amt_str)}) Tj ET")
-            cmds.append(f"0.85 0.87 0.90 RG 0.5 w 36 {y - 6} m 559 {y - 6} l S")
-            y -= 20
-
-        y -= 8
-        for f_idx, f_line in enumerate(footer_lines):
-            is_last = f_idx == len(footer_lines) - 1
-            if is_last:
-                cmds.append(f"0.92 0.99 0.96 rg 340 {y - 6} 219 22 re f")
-                cmds.append("0.02 0.47 0.34 rg")
-                cmds.append(f"BT /F2 11 Tf 350 {y} Td ({self._pdf_escape(f_line)}) Tj ET")
-            else:
-                cmds.append("0.12 0.16 0.22 rg")
-                cmds.append(f"BT /F1 10 Tf 350 {y} Td ({self._pdf_escape(f_line)}) Tj ET")
-            y -= 18
-
-        cmds.append("0.45 0.50 0.58 rg BT /F1 8 Tf 42 42 Td (Generated by Easy Order Mobile App) Tj ET")
-        pages_cmds.append("\n".join(cmds))
-
-        objects = []
-        objects.append("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
-        num_pages = len(pages_cmds)
-        page_refs = " ".join(f"{5 + i * 2} 0 R" for i in range(num_pages))
-        objects.append(f"2 0 obj\n<< /Type /Pages /Kids [{page_refs}] /Count {num_pages} >>\nendobj\n")
-        objects.append("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
-        objects.append("4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>\nendobj\n")
-
-        for i, stream_str in enumerate(pages_cmds):
-            p_obj = 5 + i * 2
-            c_obj = p_obj + 1
-            stream_bytes = stream_str.encode("latin-1", errors="replace")
-            objects.append(
-                f"{p_obj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-                f"/Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents {c_obj} 0 R >>\nendobj\n"
-            )
-            objects.append(
-                f"{c_obj} 0 obj\n<< /Length {len(stream_bytes)} >>\nstream\n{stream_str}\nendstream\nendobj\n"
-            )
-
-        pdf_out = bytearray(b"%PDF-1.4\n")
-        offsets = [0]
-        for obj in objects:
-            offsets.append(len(pdf_out))
-            pdf_out.extend(obj.encode("latin-1", errors="replace"))
-
-        xref_pos = len(pdf_out)
-        pdf_out.extend(f"xref\n0 {len(offsets)}\n".encode("latin-1"))
-        pdf_out.extend(b"0000000000 65535 f \n")
-        for off in offsets[1:]:
-            pdf_out.extend(f"{off:010d} 00000 n \n".encode("latin-1"))
-
-        trailer = (
-            f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\n"
-            f"startxref\n{xref_pos}\n%%EOF\n"
-        )
-        pdf_out.extend(trailer.encode("latin-1"))
-
-        with open(out_path, "wb") as f:
-            f.write(pdf_out)
-
-        return out_path, safe_name
-
     def _empty_state_card(self, icon_name, title, subtitle):
         icon_fg = "#60A5FA" if self.is_dark_mode else self.theme["SECONDARY"]
         badge_bg = "#1E293B" if self.is_dark_mode else self.theme["STRIP_BG"]
@@ -776,7 +547,6 @@ class SalesmanOrderAppPro:
         dlg.open = True
         self.page.update()
 
-
     def setup_layout(self):
         self.page.controls.clear()
         self.page.add(
@@ -834,7 +604,6 @@ class SalesmanOrderAppPro:
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
         self.body_area.scroll = ft.ScrollMode.AUTO if scrollable else None
-
 
     def show_login_screen(self, e=None):
         self.is_logged_in = False
@@ -2159,6 +1928,7 @@ class SalesmanOrderAppPro:
         )
 
 
+
         bal_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=10,
@@ -2247,6 +2017,7 @@ class SalesmanOrderAppPro:
         self.show_confirm_dialog("Confirm Delete", "এই বাকি/জমা এন্ট্রিটি মুছে ফেলবেন?", do_del)
 
 
+
     def show_due_khata_screen(self, e=None):
         self.clear_body()
 
@@ -2317,6 +2088,7 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([top_nav, summary_strip, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
 
 
+
         if not shop_rows:
             self.body_area.controls.append(
                 self._empty_state_card(
@@ -2378,6 +2150,7 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
+
 
 
     def open_view_note_dialog(self, nid, title, content, ndate):
@@ -2474,6 +2247,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
 
 
     def show_daily_notes_screen(self, e=None):
@@ -2632,6 +2406,7 @@ class SalesmanOrderAppPro:
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
 
 
+
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
         e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
@@ -2681,6 +2456,7 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
 
 
     def show_manage_shops_screen(self, e=None):
@@ -2876,6 +2652,7 @@ class SalesmanOrderAppPro:
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
 
 
+
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -2926,6 +2703,8 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
+
 
     def show_manage_products_screen(self, e=None):
         self.clear_body()
@@ -3065,6 +2844,7 @@ class SalesmanOrderAppPro:
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
 
 
+
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address, area FROM shops ORDER BY name")
         all_shops = self.cursor.fetchall()
@@ -3189,6 +2969,7 @@ class SalesmanOrderAppPro:
 
 
 
+
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -3287,6 +3068,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
 
 
 
@@ -3448,6 +3230,7 @@ class SalesmanOrderAppPro:
 
 
 
+
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -3589,6 +3372,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card_box)
 
         self.page.update()
+
 
 
 
@@ -3754,6 +3538,7 @@ class SalesmanOrderAppPro:
 
 
 
+
     def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
@@ -3797,6 +3582,7 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
+
 
 
 
@@ -3953,6 +3739,7 @@ class SalesmanOrderAppPro:
 
 
 
+
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -4007,51 +3794,6 @@ class SalesmanOrderAppPro:
             lines.append("================================\n\n\n")
 
             self.send_to_bluetooth_printer("\n".join(lines), title="Memo Receipt")
-
-        def export_single_memo_pdf(e=None):
-            try:
-                self.cursor.execute(
-                    "SELECT product_name, quantity, total_price, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?",
-                    (shop_name, target_date),
-                )
-                cur_items = self.cursor.fetchall()
-                cur_sub = sum(r[2] for r in cur_items)
-                cur_disc = max(r[3] for r in cur_items) if cur_items else 0.0
-                cur_net = max(0.0, cur_sub - cur_disc)
-
-                meta = [
-                    f"Invoice Date: {target_date}",
-                    f"Shop Name: {shop_name}",
-                    f"Phone: {shop_phone}  |  Address: {shop_addr}",
-                ]
-                t_rows = []
-                for pname, qty, tprice, _ in cur_items:
-                    u_p = (tprice / qty) if qty > 0 else 0
-                    t_rows.append((pname, f"Tk.{u_p:,.0f}", str(qty), f"Tk.{tprice:,.0f}"))
-
-                f_lines = []
-                if cur_disc > 0:
-                    f_lines.append(f"Sub Total: Tk.{cur_sub:,.0f}")
-                    f_lines.append(f"Discount: -Tk.{cur_disc:,.0f}")
-                f_lines.append(f"NET PAYABLE: Tk.{cur_net:,.0f}")
-
-                _, saved_fname = self.create_invoice_pdf(
-                    f"Memo_{shop_name}_{target_date}.pdf",
-                    "CUSTOMER ORDER INVOICE",
-                    meta,
-                    t_rows,
-                    f_lines,
-                )
-                self.show_info_dialog(
-                    "PDF Invoice Saved",
-                    f"File: {saved_fname}\n"
-                    "Location: Download/Easy_Order_PDF/",
-                )
-            except Exception as ex:
-                self.show_info_dialog("PDF Error", f"Could not create PDF: {ex}")
-
-
-
         top_bar = ft.Container(
             padding=ft.padding.symmetric(horizontal=16, vertical=6),
             content=ft.Row(
@@ -4086,35 +3828,25 @@ class SalesmanOrderAppPro:
                                 ],
                             ),
                             ft.Row(
-                                spacing=3,
+                                spacing=4,
                                 controls=[
                                     ft.IconButton(
                                         icon=ft.Icons.CALL,
                                         icon_color="white",
                                         bgcolor=self.theme["ACCENT"],
-                                        icon_size=16,
-                                        width=32,
-                                        height=32,
+                                        icon_size=17,
+                                        width=34,
+                                        height=34,
                                         tooltip="Call Shop",
                                         on_click=lambda e: self._call_shop(shop_phone),
-                                    ),
-                                    ft.IconButton(
-                                        icon=ft.Icons.PICTURE_AS_PDF,
-                                        icon_color="white",
-                                        bgcolor=self.theme["DANGER"],
-                                        icon_size=16,
-                                        width=32,
-                                        height=32,
-                                        tooltip="Save PDF Invoice",
-                                        on_click=export_single_memo_pdf,
                                     ),
                                     ft.IconButton(
                                         icon=ft.Icons.PRINT,
                                         icon_color="white",
                                         bgcolor=self.theme["PRIMARY"],
-                                        icon_size=16,
-                                        width=32,
-                                        height=32,
+                                        icon_size=17,
+                                        width=34,
+                                        height=34,
                                         tooltip="Print / Share Memo",
                                         on_click=print_single_memo,
                                     ),
@@ -4184,7 +3916,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -4229,9 +3960,6 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
-
-
-
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.summary_filter_date = selected_date
@@ -4278,48 +4006,6 @@ class SalesmanOrderAppPro:
                 self.show_snack("No summary data to print!", is_error=True)
                 return
             self.send_to_bluetooth_printer(build_summary_print_text(), title="Print Summary")
-
-        def export_summary_pdf(e=None):
-            if not rows:
-                self.show_snack("No summary data for PDF!", is_error=True)
-                return
-            try:
-                tot_p = sum((r[1] or 0) for r in rows)
-                g_sub = sum((r[2] or 0.0) for r in rows)
-                g_net = max(0.0, g_sub - total_disc)
-
-                meta = [
-                    f"Report Date: {target_date}",
-                    f"Total Unique Products: {len(rows)}  |  Total Quantity: {tot_p} pcs",
-                ]
-                t_rows = []
-                for pname, qty, tprice in rows:
-                    q_v = qty or 0
-                    p_v = tprice or 0.0
-                    u_p = (p_v / q_v) if q_v > 0 else 0
-                    t_rows.append((pname, f"Tk.{u_p:,.0f}", str(q_v), f"Tk.{p_v:,.0f}"))
-
-                f_lines = [f"Total Quantity: {tot_p} pcs"]
-                if total_disc > 0:
-                    f_lines.append(f"Sub Total: Tk.{g_sub:,.0f}")
-                    f_lines.append(f"Total Discount: -Tk.{total_disc:,.0f}")
-                f_lines.append(f"NET GRAND TOTAL: Tk.{g_net:,.0f}")
-
-                _, saved_fname = self.create_invoice_pdf(
-                    f"Godown_Summary_{target_date}.pdf",
-                    "GODOWN STOCK & ORDER SUMMARY",
-                    meta,
-                    t_rows,
-                    f_lines,
-                )
-                self.show_info_dialog(
-                    "Godown PDF Saved",
-                    f"File: {saved_fname}\n"
-                    "Location: Download/Easy_Order_PDF/",
-                )
-            except Exception as ex:
-                self.show_info_dialog("PDF Error", f"Could not create PDF: {ex}")
-
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cal_box = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
@@ -4337,48 +4023,31 @@ class SalesmanOrderAppPro:
 
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
-            padding=ft.padding.symmetric(horizontal=14, vertical=10),
+            padding=ft.padding.symmetric(horizontal=16, vertical=10),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Row(
-                        spacing=6,
+                        spacing=8,
                         expand=True,
                         controls=[
                             ft.Text(
                                 "Godown Summary",
-                                size=14,
+                                size=15,
                                 weight=ft.FontWeight.BOLD,
                                 color=self.theme["TEXT_DARK"],
                             ),
                             cal_box,
                         ],
                     ),
-                    ft.Row(
-                        spacing=4,
-                        controls=[
-                            ft.IconButton(
-                                icon=ft.Icons.PICTURE_AS_PDF,
-                                icon_color="white",
-                                bgcolor=self.theme["DANGER"],
-                                icon_size=18,
-                                width=34,
-                                height=34,
-                                tooltip="Save Summary PDF",
-                                on_click=export_summary_pdf,
-                            ),
-                            ft.IconButton(
-                                icon=ft.Icons.PRINT,
-                                icon_color="white",
-                                bgcolor=self.theme["PRIMARY"],
-                                icon_size=18,
-                                width=34,
-                                height=34,
-                                tooltip="Print Summary",
-                                on_click=print_summary,
-                            ),
-                        ],
+                    ft.IconButton(
+                        icon=ft.Icons.PRINT,
+                        icon_color="white",
+                        bgcolor=self.theme["PRIMARY"],
+                        icon_size=20,
+                        tooltip="Print Summary",
+                        on_click=print_summary,
                     ),
                 ],
             ),
@@ -4396,7 +4065,6 @@ class SalesmanOrderAppPro:
             )
             self.page.update()
             return
-
         total_pcs = sum((r[1] or 0) for r in rows)
         sub_total = sum((r[2] or 0.0) for r in rows)
         grand_total = max(0.0, sub_total - total_disc)
@@ -4447,9 +4115,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card)
 
         self.page.update()
-
-
-
 def main(page: ft.Page):
     try:
         SalesmanOrderAppPro(page)
