@@ -302,16 +302,15 @@ class SalesmanOrderAppPro:
     def _find_bangla_font(self):
         base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
         candidates = [
-            os.path.join(base_dir, "font.ttf"),
-            os.path.join(base_dir, "Kalpurush.ttf"),
             os.path.join(base_dir, "assets", "font.ttf"),
+            os.path.join(base_dir, "font.ttf"),
+            os.path.join(os.getcwd(), "assets", "font.ttf"),
             os.path.join(os.getcwd(), "font.ttf"),
-            os.path.join(os.getcwd(), "Kalpurush.ttf"),
             "/storage/emulated/0/Download/font.ttf",
             "/storage/emulated/0/Download/Kalpurush.ttf",
         ]
         for path in candidates:
-            if path and os.path.exists(path):
+            if path and os.path.isfile(path) and os.path.getsize(path) > 10000:
                 return path
         return None
 
@@ -332,8 +331,9 @@ class SalesmanOrderAppPro:
     def _create_native_bangla_pdf(self, out_path, font_path, header_title, meta_lines, table_rows, footer_lines):
         from fpdf import FPDF
 
-        pdf = FPDF(orientation="P", unit="mm", format="A4")
-        pdf.set_auto_page_break(auto=True, margin=15)
+        pdf = FPDF(orientation="P", unit="mm", format="A5")
+        pdf.set_auto_page_break(auto=True, margin=10)
+        pdf.set_margins(8, 8, 8)
         pdf.add_page()
 
         pdf.add_font("BanglaFont", style="", fname=font_path)
@@ -343,63 +343,74 @@ class SalesmanOrderAppPro:
         except Exception:
             pass
 
+        # Chrome-style Rounded Navy Header Banner (Width 132mm on 148mm A5)
         pdf.set_fill_color(30, 58, 138)
-        pdf.rect(10, 10, 190, 22, style="F")
+        try:
+            pdf.rect(8, 8, 132, 20, style="F", round_corners=True, corner_radius=3)
+        except Exception:
+            pdf.rect(8, 8, 132, 20, style="F")
+
         pdf.set_text_color(255, 255, 255)
-        pdf.set_xy(15, 13)
-        pdf.set_font("BanglaFont", style="B", size=16)
-        pdf.cell(180, 8, "EASY ORDER", ln=True)
-        pdf.set_x(15)
-        pdf.set_font("BanglaFont", style="", size=11)
-        pdf.cell(180, 6, str(header_title), ln=True)
+        pdf.set_xy(13, 11)
+        pdf.set_font("BanglaFont", style="B", size=14)
+        pdf.cell(122, 7, "EASY ORDER", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_x(13)
+        pdf.set_font("BanglaFont", style="", size=9.5)
+        pdf.cell(122, 5, str(header_title), new_x="LMARGIN", new_y="NEXT")
 
-        pdf.set_y(36)
+        # Meta Info Lines
+        pdf.set_y(31)
         pdf.set_text_color(31, 41, 55)
-        pdf.set_font("BanglaFont", style="", size=10)
+        pdf.set_font("BanglaFont", style="", size=9.5)
         for m_line in meta_lines:
-            pdf.set_x(12)
-            pdf.cell(186, 6, str(m_line), ln=True)
+            pdf.set_x(9)
+            pdf.cell(130, 5.5, str(m_line), new_x="LMARGIN", new_y="NEXT")
 
-        pdf.ln(3)
+        pdf.ln(2.5)
+        # Compact Table Header (Total 132mm: 10 + 64 + 21 + 13 + 24)
         pdf.set_fill_color(232, 240, 252)
         pdf.set_text_color(30, 58, 138)
-        pdf.set_font("BanglaFont", style="B", size=10)
-        pdf.set_x(10)
-        pdf.cell(12, 8, "SL", border=1, align="C", fill=True)
-        pdf.cell(96, 8, "Product Description", border=1, align="L", fill=True)
-        pdf.cell(28, 8, "Rate", border=1, align="R", fill=True)
-        pdf.cell(20, 8, "Qty", border=1, align="C", fill=True)
-        pdf.cell(34, 8, "Amount", border=1, align="R", fill=True, ln=True)
+        pdf.set_font("BanglaFont", style="B", size=9.5)
+        pdf.set_x(8)
+        pdf.cell(10, 7.5, "SL", border="B", align="C", fill=True)
+        pdf.cell(64, 7.5, "Product / বিবরণ", border="B", align="L", fill=True)
+        pdf.cell(21, 7.5, "Rate", border="B", align="R", fill=True)
+        pdf.cell(13, 7.5, "Qty", border="B", align="C", fill=True)
+        pdf.cell(24, 7.5, "Amount", border="B", align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
 
+        # Table Rows
         pdf.set_text_color(31, 41, 55)
-        pdf.set_font("BanglaFont", style="", size=10)
+        pdf.set_font("BanglaFont", style="", size=9.5)
+        pdf.set_draw_color(225, 228, 232)
         for idx, (p_name, rate_str, qty_str, amt_str) in enumerate(table_rows, start=1):
-            pdf.set_x(10)
-            pdf.cell(12, 8, str(idx), border=1, align="C")
-            pdf.cell(96, 8, str(p_name), border=1, align="L")
-            pdf.cell(28, 8, str(rate_str), border=1, align="R")
-            pdf.cell(20, 8, str(qty_str), border=1, align="C")
-            pdf.cell(34, 8, str(amt_str), border=1, align="R", ln=True)
+            pdf.set_x(8)
+            disp_name = (str(p_name)[:32] + "..") if len(str(p_name)) > 34 else str(p_name)
+            pdf.cell(10, 7, str(idx), border="B", align="C")
+            pdf.cell(64, 7, disp_name, border="B", align="L")
+            pdf.cell(21, 7, str(rate_str), border="B", align="R")
+            pdf.cell(13, 7, str(qty_str), border="B", align="C")
+            pdf.cell(24, 7, str(amt_str), border="B", align="R", new_x="LMARGIN", new_y="NEXT")
 
-        pdf.ln(4)
+        pdf.ln(3.5)
+        # Chrome-style Green Summary Box
         for f_idx, f_line in enumerate(footer_lines):
             is_last = f_idx == len(footer_lines) - 1
-            pdf.set_x(115)
+            pdf.set_x(8)
             if is_last:
-                pdf.set_fill_color(235, 252, 245)
+                pdf.set_fill_color(236, 253, 245)
                 pdf.set_text_color(5, 120, 87)
-                pdf.set_font("BanglaFont", style="B", size=11)
-                pdf.cell(85, 9, str(f_line), border=0, align="R", fill=True, ln=True)
+                pdf.set_font("BanglaFont", style="B", size=10.5)
+                pdf.cell(132, 8.5, str(f_line) + "  ", border=0, align="R", fill=True, new_x="LMARGIN", new_y="NEXT")
             else:
                 pdf.set_text_color(31, 41, 55)
-                pdf.set_font("BanglaFont", style="", size=10)
-                pdf.cell(85, 7, str(f_line), border=0, align="R", ln=True)
+                pdf.set_font("BanglaFont", style="", size=9.5)
+                pdf.cell(132, 6, str(f_line) + "  ", border=0, align="R", new_x="LMARGIN", new_y="NEXT")
 
-        pdf.ln(6)
-        pdf.set_x(12)
+        pdf.ln(3)
+        pdf.set_x(9)
         pdf.set_text_color(115, 128, 148)
-        pdf.set_font("BanglaFont", style="", size=8)
-        pdf.cell(186, 5, "Generated by Easy Order Mobile App", align="L")
+        pdf.set_font("BanglaFont", style="", size=7.5)
+        pdf.cell(130, 5, "Generated by Easy Order Mobile App", align="L")
 
         pdf.output(out_path)
 
@@ -413,8 +424,8 @@ class SalesmanOrderAppPro:
             try:
                 self._create_native_bangla_pdf(out_path, font_path, header_title, meta_lines, table_rows, footer_lines)
                 return out_path, safe_name
-            except Exception:
-                pass
+            except Exception as pdf_ex:
+                self.show_snack(f"PDF Font Note: {pdf_ex}", is_error=True)
 
         pages_cmds = []
         cmds = []
@@ -1765,6 +1776,8 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
+
     def show_monthly_report_screen(self, selected_month=None):
         if isinstance(selected_month, str):
             self.report_filter_month = selected_month
@@ -1858,6 +1871,8 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
+
         summary_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=12,
@@ -1950,6 +1965,8 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
+
+
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone=""):
         self.cursor.execute("SELECT name, phone FROM shops ORDER BY name")
         saved_shops = self.cursor.fetchall()
@@ -1989,6 +2006,8 @@ class SalesmanOrderAppPro:
                     content=ft.Text(sname, size=11, color=self.theme["TEXT_DARK"]),
                 )
             )
+
+
         btn_due = ft.Container(
             expand=True,
             padding=ft.padding.symmetric(vertical=8),
@@ -2073,6 +2092,8 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
+
     def show_shop_due_history(self, shop_name, shop_phone=""):
         self.clear_body()
         self.cursor.execute(
@@ -2136,6 +2157,8 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
+
         bal_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=10,
@@ -2222,6 +2245,8 @@ class SalesmanOrderAppPro:
             self.show_shop_due_history(shop_name, shop_phone)
 
         self.show_confirm_dialog("Confirm Delete", "এই বাকি/জমা এন্ট্রিটি মুছে ফেলবেন?", do_del)
+
+
     def show_due_khata_screen(self, e=None):
         self.clear_body()
 
@@ -2290,6 +2315,8 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_nav, summary_strip, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
+
         if not shop_rows:
             self.body_area.controls.append(
                 self._empty_state_card(
@@ -2351,6 +2378,8 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
+
+
     def open_view_note_dialog(self, nid, title, content, ndate):
         def close_dlg(ev):
             dlg.open = False
@@ -2445,6 +2474,8 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
+
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -2599,6 +2630,8 @@ class SalesmanOrderAppPro:
             self.show_daily_notes_screen()
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
+
+
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
         e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
@@ -2648,6 +2681,8 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
+
+
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -2839,6 +2874,8 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
+
+
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -3026,6 +3063,8 @@ class SalesmanOrderAppPro:
             self.show_manage_products_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
+
+
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address, area FROM shops ORDER BY name")
         all_shops = self.cursor.fetchall()
@@ -3147,6 +3186,9 @@ class SalesmanOrderAppPro:
 
         if refresh_ui:
             self.show_order_screen()
+
+
+
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -3245,6 +3287,9 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
+
+
         search_results_col = ft.Column(spacing=4)
 
         def on_product_search(ev):
@@ -3400,6 +3445,9 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, search_box_wrap, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
+
+
+
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -3541,6 +3589,9 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card_box)
 
         self.page.update()
+
+
+
     def refresh_cart_only(self):
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
@@ -3701,6 +3752,8 @@ class SalesmanOrderAppPro:
             )
         )
 
+
+
     def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
@@ -3744,6 +3797,8 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
+
+
 
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -3896,6 +3951,8 @@ class SalesmanOrderAppPro:
 
         self.page.update()
 
+
+
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -3992,6 +4049,8 @@ class SalesmanOrderAppPro:
                 )
             except Exception as ex:
                 self.show_info_dialog("PDF Error", f"Could not create PDF: {ex}")
+
+
 
         top_bar = ft.Container(
             padding=ft.padding.symmetric(horizontal=16, vertical=6),
@@ -4170,6 +4229,8 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
+
+
 
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
@@ -4386,6 +4447,8 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card)
 
         self.page.update()
+
+
 
 def main(page: ft.Page):
     try:
