@@ -27,7 +27,6 @@ if not hasattr(ft, "ElevatedButton"):
                 kwargs["content"] = ft.Text(text) if _BaseBtn is ft.Container else text
             super().__init__(**kwargs)
     ft.ElevatedButton = _ElevatedButtonCompat
-
 LIGHT_THEME = {
     "BG_COLOR": "#F4F6F9",
     "CARD_BG": "#FFFFFF",
@@ -63,11 +62,10 @@ DARK_THEME = {
     "ENTRY_BG": "#0F172A",
     "HIGHLIGHT_BG": "#064E3B",
 }
-
 class SalesmanOrderAppPro:
     def __init__(self, page: ft.Page):
         self.page = page
-        self.page.title = "Easy Order"
+        self.page.title = "EasyOrder"
         self.page.padding = 0
         self.page.spacing = 0
 
@@ -104,7 +102,6 @@ class SalesmanOrderAppPro:
         else:
             self.is_logged_in = True
             self.show_home_screen()
-
     def apply_theme(self):
         self.theme = DARK_THEME if self.is_dark_mode else LIGHT_THEME
         self.page.bgcolor = self.theme["BG_COLOR"]
@@ -125,10 +122,10 @@ class SalesmanOrderAppPro:
         if storage_dir:
             try:
                 os.makedirs(storage_dir, exist_ok=True)
-                return os.path.join(storage_dir, "salesman_orders.db")
+                return os.path.join(storage_dir, "easyorder.db")
             except Exception:
                 pass
-        return "salesman_orders.db"
+        return "easyorder.db"
 
     def get_setting(self, key, default_val):
         try:
@@ -162,7 +159,6 @@ class SalesmanOrderAppPro:
             return max(1.0, float(self.get_setting("daily_order_target", "10000")))
         except ValueError:
             return 10000.0
-
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
@@ -210,7 +206,6 @@ class SalesmanOrderAppPro:
                 area TEXT
             )
         """)
-
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -298,7 +293,6 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
-
     def _empty_state_card(self, icon_name, title, subtitle):
         icon_fg = "#60A5FA" if self.is_dark_mode else self.theme["SECONDARY"]
         badge_bg = "#1E293B" if self.is_dark_mode else self.theme["STRIP_BG"]
@@ -360,7 +354,6 @@ class SalesmanOrderAppPro:
             self.page.launch_url(f"tel:{clean_p}")
         except Exception:
             self.show_info_dialog("Shop Phone", f"Call Number:\n{clean_p}")
-
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
             dlg.open = False
@@ -385,7 +378,7 @@ class SalesmanOrderAppPro:
                 width=300,
                 spacing=6,
                 controls=[
-                    ft.Text("Saved to Download/Salesman_Print. Select & Copy below to share or print via RawBT:", size=11, color=self.theme["TEXT_MUTED"]),
+                    ft.Text("Saved to Download/EasyOrder_Print. Select & Copy below to share or print via RawBT:", size=11, color=self.theme["TEXT_MUTED"]),
                     tf,
                 ],
             ),
@@ -398,7 +391,7 @@ class SalesmanOrderAppPro:
         self.page.update()
 
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
-        print_dir = "/storage/emulated/0/Download/Salesman_Print"
+        print_dir = "/storage/emulated/0/Download/EasyOrder_Print"
         try:
             os.makedirs(print_dir, exist_ok=True)
         except Exception:
@@ -412,7 +405,6 @@ class SalesmanOrderAppPro:
             pass
 
         self.show_print_preview_dialog(f"{title} / Share", receipt_text)
-
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -469,7 +461,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
             dt = datetime.strptime(current_date_str, "%Y-%m-%d")
@@ -546,7 +537,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
     def setup_layout(self):
         self.page.controls.clear()
         self.page.add(
@@ -604,7 +594,6 @@ class SalesmanOrderAppPro:
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
         self.body_area.scroll = ft.ScrollMode.AUTO if scrollable else None
-
     def show_login_screen(self, e=None):
         self.is_logged_in = False
         self.nav_bar.controls.clear()
@@ -673,7 +662,7 @@ class SalesmanOrderAppPro:
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Icon(ft.Icons.LOCK_PERSON, size=48, color=title_fg),
-                    ft.Text("Easy Order", size=22, weight=ft.FontWeight.BOLD, color=title_fg),
+                    ft.Text("EasyOrder", size=22, weight=ft.FontWeight.BOLD, color=title_fg),
                     ft.Text("Admin Login", size=12, color=self.theme["TEXT_MUTED"]),
                     u_tf,
                     p_tf,
@@ -696,10 +685,8 @@ class SalesmanOrderAppPro:
 
         self.body_area.controls.extend([top_bar, center_box])
         self.page.update()
-
-
     def _get_backup_dir(self):
-        b_dir = "/storage/emulated/0/Download/Easy_Order_Backup"
+        b_dir = "/storage/emulated/0/Download/EasyOrder_Backup"
         try:
             os.makedirs(b_dir, exist_ok=True)
             return b_dir
@@ -747,7 +734,7 @@ class SalesmanOrderAppPro:
         ]
 
         return {
-            "app": "Easy Order",
+            "app": "EasyOrder",
             "backup_time": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
             "products": products,
             "shops": shops,
@@ -755,13 +742,12 @@ class SalesmanOrderAppPro:
             "daily_notes": notes,
             "due_ledger": dues,
         }
-
     def backup_data_safe(self, e=None):
         try:
             payload = self._collect_backup_payload()
             b_dir = self._get_backup_dir()
             today_tag = datetime.now().strftime("%Y-%m-%d")
-            dated_path = os.path.join(b_dir, f"easy_order_backup_{today_tag}.json")
+            dated_path = os.path.join(b_dir, f"easyorder_backup_{today_tag}.json")
             latest_path = os.path.join(b_dir, "latest_backup.json")
 
             for fpath in (dated_path, latest_path):
@@ -770,7 +756,7 @@ class SalesmanOrderAppPro:
 
             self.show_info_dialog(
                 "Backup Successful",
-                f"Saved to Download/Easy_Order_Backup/\n\n"
+                f"Saved to Download/EasyOrder_Backup/\n\n"
                 f"• Orders: {len(payload['orders'])}\n"
                 f"• Shops: {len(payload['shops'])}\n"
                 f"• Products: {len(payload['products'])}\n"
@@ -787,7 +773,7 @@ class SalesmanOrderAppPro:
         if not os.path.exists(latest_path):
             self.show_info_dialog(
                 "No Backup Found",
-                "No backup file found at:\nDownload/Easy_Order_Backup/latest_backup.json",
+                "No backup file found at:\nDownload/EasyOrder_Backup/latest_backup.json",
             )
             return
 
@@ -798,8 +784,8 @@ class SalesmanOrderAppPro:
             self.show_info_dialog("Invalid Backup File", f"Backup file is corrupted: {ex}")
             return
 
-        if not isinstance(data, dict) or data.get("app") != "Easy Order":
-            self.show_info_dialog("Invalid File", "This file is not a valid Easy Order backup!")
+        if not isinstance(data, dict) or data.get("app") not in ("EasyOrder", "Easy Order"):
+            self.show_info_dialog("Invalid File", "This file is not a valid EasyOrder backup!")
             return
 
         prods = data.get("products", [])
@@ -813,7 +799,6 @@ class SalesmanOrderAppPro:
             return
 
         b_time = data.get("backup_time", "Unknown")
-
         def apply_restore():
             try:
                 safety_path = os.path.join(b_dir, "auto_safety_before_restore.json")
@@ -894,8 +879,6 @@ class SalesmanOrderAppPro:
             "Restore this backup now?",
             apply_restore,
         )
-
-
     def open_settings_dialog(self, e=None):
         self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
         row = self.cursor.fetchone()
@@ -987,7 +970,6 @@ class SalesmanOrderAppPro:
                 self.show_snack(f"Daily order target set to ৳ {o_val:,.0f}!")
             except Exception:
                 self.show_snack("Enter a valid amount!", is_error=True)
-
         old_pass_tf = ft.TextField(
             label="Old Password *",
             password=True,
@@ -1131,8 +1113,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
     def show_home_screen(self, e=None):
         self.clear_body(scrollable=False)
         self.update_nav_bar("Home")
@@ -1264,7 +1244,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         shop_target = self.get_daily_shop_target()
         pct = min(1.0, today_shops / shop_target)
         pct_int = int(pct * 100)
@@ -1346,8 +1325,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
-
         self.cursor.execute(
             "SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1",
             (today,),
@@ -1465,8 +1442,6 @@ class SalesmanOrderAppPro:
 
         self.body_area.controls.extend([hdr, stats_grid, target_card, order_target_card, highlights_card, actions_col])
         self.page.update()
-
-
     def _open_month_picker(self, cur_month_str, on_select):
         parts = cur_month_str.split("-")
         y_init = parts[0] if len(parts) == 2 else datetime.now().strftime("%Y")
@@ -1545,8 +1520,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
     def show_monthly_report_screen(self, selected_month=None):
         if isinstance(selected_month, str):
             self.report_filter_month = selected_month
@@ -1586,6 +1559,7 @@ class SalesmanOrderAppPro:
         def print_monthly(ev=None):
             lines = [
                 "================================",
+                "EasyOrder",
                 f"MONTHLY REPORT - {m_prefix}",
                 "--------------------------------",
                 f"Active Days: {m_days} days",
@@ -1640,8 +1614,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
-
         summary_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=12,
@@ -1734,8 +1706,6 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
-
-
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone=""):
         self.cursor.execute("SELECT name, phone FROM shops ORDER BY name")
         saved_shops = self.cursor.fetchall()
@@ -1775,7 +1745,6 @@ class SalesmanOrderAppPro:
                     content=ft.Text(sname, size=11, color=self.theme["TEXT_DARK"]),
                 )
             )
-
 
         btn_due = ft.Container(
             expand=True,
@@ -1861,8 +1830,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
     def show_shop_due_history(self, shop_name, shop_phone=""):
         self.clear_body()
         self.cursor.execute(
@@ -1877,6 +1844,7 @@ class SalesmanOrderAppPro:
         def print_due_statement(ev=None):
             lines = [
                 "================================",
+                "EasyOrder",
                 "DUE KHATA STATEMENT",
                 f"Shop: {shop_name}",
                 f"Phone: {shop_phone or 'N/A'}",
@@ -1926,8 +1894,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
-
 
         bal_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
@@ -2015,9 +1981,6 @@ class SalesmanOrderAppPro:
             self.show_shop_due_history(shop_name, shop_phone)
 
         self.show_confirm_dialog("Confirm Delete", "এই বাকি/জমা এন্ট্রিটি মুছে ফেলবেন?", do_del)
-
-
-
     def show_due_khata_screen(self, e=None):
         self.clear_body()
 
@@ -2087,8 +2050,6 @@ class SalesmanOrderAppPro:
 
         self.frozen_top.controls.extend([top_nav, summary_strip, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
 
-
-
         if not shop_rows:
             self.body_area.controls.append(
                 self._empty_state_card(
@@ -2150,9 +2111,6 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
-
-
-
     def open_view_note_dialog(self, nid, title, content, ndate):
         def close_dlg(ev):
             dlg.open = False
@@ -2247,9 +2205,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
-
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -2404,9 +2359,6 @@ class SalesmanOrderAppPro:
             self.show_daily_notes_screen()
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
-
-
-
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
         e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
@@ -2456,9 +2408,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
-
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -2650,9 +2599,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-
-
-
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -2703,8 +2649,6 @@ class SalesmanOrderAppPro:
         self.page.overlay.append(dlg)
         dlg.open = True
         self.page.update()
-
-
 
     def show_manage_products_screen(self, e=None):
         self.clear_body()
@@ -2842,9 +2786,6 @@ class SalesmanOrderAppPro:
             self.show_manage_products_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this product?", do_del)
-
-
-
     def _open_shop_selector_dialog(self, e=None):
         self.cursor.execute("SELECT name, phone, address, area FROM shops ORDER BY name")
         all_shops = self.cursor.fetchall()
@@ -2966,10 +2907,6 @@ class SalesmanOrderAppPro:
 
         if refresh_ui:
             self.show_order_screen()
-
-
-
-
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -3068,9 +3005,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
-
-
 
         search_results_col = ft.Column(spacing=4)
 
@@ -3227,10 +3161,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, search_box_wrap, cat_hdr, cat_grid, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.render_cart_section()
         self.page.update()
-
-
-
-
     def show_category_products_page(self, category_name):
         self.clear_body()
 
@@ -3372,10 +3302,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card_box)
 
         self.page.update()
-
-
-
-
     def refresh_cart_only(self):
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
@@ -3535,10 +3461,6 @@ class SalesmanOrderAppPro:
                 content=cart_items_col,
             )
         )
-
-
-
-
     def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
@@ -3582,10 +3504,6 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
-
-
-
-
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
             "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
@@ -3613,6 +3531,7 @@ class SalesmanOrderAppPro:
 
             block = [
                 "================================",
+                "EasyOrder",
                 f"ORDER MEMO - {target_date}",
                 f"Shop: {sname}",
                 f"Phone: {s_phone}",
@@ -3736,10 +3655,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
-
-
-
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -3778,6 +3693,7 @@ class SalesmanOrderAppPro:
             cur_net = max(0.0, cur_sub - cur_disc)
             lines = [
                 "================================",
+                "EasyOrder",
                 f"ORDER MEMO - {target_date}",
                 f"Shop: {shop_name}",
                 f"Phone: {shop_phone}",
@@ -3794,6 +3710,7 @@ class SalesmanOrderAppPro:
             lines.append("================================\n\n\n")
 
             self.send_to_bluetooth_printer("\n".join(lines), title="Memo Receipt")
+
         top_bar = ft.Container(
             padding=ft.padding.symmetric(horizontal=16, vertical=6),
             content=ft.Row(
@@ -3916,6 +3833,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
+
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -3988,6 +3906,7 @@ class SalesmanOrderAppPro:
             g_net = max(0.0, g_sub - total_disc)
             lines = [
                 "================================",
+                "EasyOrder",
                 f"GODOWN SUMMARY - {target_date}",
                 "--------------------------------",
             ]
@@ -4006,6 +3925,7 @@ class SalesmanOrderAppPro:
                 self.show_snack("No summary data to print!", is_error=True)
                 return
             self.send_to_bluetooth_printer(build_summary_print_text(), title="Print Summary")
+
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cal_box = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
@@ -4065,6 +3985,7 @@ class SalesmanOrderAppPro:
             )
             self.page.update()
             return
+
         total_pcs = sum((r[1] or 0) for r in rows)
         sub_total = sum((r[2] or 0.0) for r in rows)
         grand_total = max(0.0, sub_total - total_disc)
