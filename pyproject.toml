@@ -1,7 +1,7 @@
 [project]
 name = "easyorder"
 version = "8.5.0"
-description = "[EasyOrder]"
+description = "EasyOrder"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
@@ -10,7 +10,7 @@ dependencies = [
 
 [tool.flet]
 org = "com.salesman"
-product = "[EasyOrder]"
+product = "EasyOrder"
 company = "Salesman"
 copyright = "Copyright (C) 2026"
 
