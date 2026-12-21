@@ -15,6 +15,13 @@ if hasattr(ft, "Border"):
 if hasattr(ft, "BorderRadius"):
     ft.border_radius = ft.BorderRadius
 
+if not hasattr(ft, "ImageFit"):
+    class _ImageFitCompat:
+        COVER = "cover"
+        CONTAIN = "contain"
+        FILL = "fill"
+    ft.ImageFit = _ImageFitCompat
+
 if hasattr(ft, "Alignment"):
     class _AlignmentCompat(ft.Alignment):
         center = ft.Alignment(0, 0)
@@ -2732,7 +2739,7 @@ class SalesmanOrderAppPro:
         for c_name in categories:
             b64_data = self._get_category_image_b64(c_name)
             thumb = (
-                ft.Image(src_base64=b64_data, width=38, height=38, fit=ft.ImageFit.COVER, border_radius=6)
+                ft.Image(src_base64=b64_data, width=38, height=38, fit="cover", border_radius=6)
                 if b64_data
                 else ft.Container(
                     width=38,
@@ -3481,7 +3488,7 @@ class SalesmanOrderAppPro:
                         border_radius=10,
                         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                         border=ft.border.all(1.5 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
-                        content=ft.Image(src_base64=cat_b64, width=76, height=76, fit=ft.ImageFit.COVER),
+                        content=ft.Image(src_base64=cat_b64, width=76, height=76, fit="cover"),
                     )
                 else:
                     media_box = ft.Container(
