@@ -2,6 +2,7 @@ import flet as ft
 import sqlite3
 import os
 import json
+import base64
 import traceback
 from datetime import datetime, timedelta
 
@@ -119,15 +120,13 @@ class SalesmanOrderAppPro:
             self.show_login_screen()
 
     def _get_images_dir(self):
-        img_dir = "/storage/emulated/0/Download/EasyOrder_Images"
+        base = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
+        img_dir = os.path.join(base, "category_photos")
         try:
             os.makedirs(img_dir, exist_ok=True)
-            return img_dir
         except Exception:
-            base = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
-            fallback = os.path.join(base, "EasyOrder_Images")
-            os.makedirs(fallback, exist_ok=True)
-            return fallback
+            pass
+        return img_dir
 
     def get_db_path(self):
         storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
@@ -612,6 +611,97 @@ class SalesmanOrderAppPro:
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
         self.body_area.scroll = ft.ScrollMode.AUTO if scrollable else None
+    def show_login_screen(self, e=None):
+        self.is_logged_in = False
+        self.nav_bar.controls.clear()
+        self.clear_body(scrollable=False)
+
+        top_bar = ft.Container(
+            padding=ft.padding.only(left=15, right=15, top=8),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.END,
+                controls=[
+                    ft.IconButton(
+                        icon=ft.Icons.WB_SUNNY if self.is_dark_mode else ft.Icons.NIGHTLIGHT_ROUND,
+                        icon_color="#FBBF24" if self.is_dark_mode else "#1E3A8A",
+                        icon_size=26,
+                        tooltip="Switch Theme",
+                        on_click=self.toggle_dark_mode,
+                    ),
+                ],
+            ),
+        )
+
+        u_tf = ft.TextField(
+            label="Username",
+            prefix_icon=ft.Icons.PERSON,
+            bgcolor=self.theme["ENTRY_BG"],
+            border_color=self.theme["BORDER_COLOR"],
+            text_size=14,
+        )
+        p_tf = ft.TextField(
+            label="Password",
+            prefix_icon=ft.Icons.LOCK,
+            password=True,
+            can_reveal_password=True,
+            bgcolor=self.theme["ENTRY_BG"],
+            border_color=self.theme["BORDER_COLOR"],
+            text_size=14,
+        )
+
+        def do_login(ev):
+            u_val = u_tf.value.strip()
+            p_val = p_tf.value.strip()
+            if not u_val or not p_val:
+                self.show_snack("Enter both Username and Password!", is_error=True)
+                return
+
+            self.cursor.execute(
+                "SELECT id FROM admin_auth WHERE username=? AND password=?",
+                (u_val, p_val),
+            )
+            if self.cursor.fetchone():
+                self.is_logged_in = True
+                self.show_home_screen()
+                self.show_snack("Login Successful!")
+            else:
+                self.show_snack("Invalid Username or Password!", is_error=True)
+
+        title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
+        login_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=22),
+            padding=22,
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+            border_radius=12,
+            content=ft.Column(
+                spacing=14,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Icon(ft.Icons.LOCK_PERSON, size=48, color=title_fg),
+                    ft.Text("EasyOrder", size=22, weight=ft.FontWeight.BOLD, color=title_fg),
+                    ft.Text("Admin Login", size=12, color=self.theme["TEXT_MUTED"]),
+                    u_tf,
+                    p_tf,
+                    ft.ElevatedButton(
+                        "Login",
+                        bgcolor=self.theme["PRIMARY"],
+                        color="white",
+                        width=320,
+                        on_click=do_login,
+                    ),
+                ],
+            ),
+        )
+
+        center_box = ft.Container(
+            expand=True,
+            alignment=ft.alignment.center,
+            content=login_card,
+        )
+
+        self.body_area.controls.extend([top_bar, center_box])
+        self.page.update()
     def show_login_screen(self, e=None):
         self.is_logged_in = False
         self.nav_bar.controls.clear()
@@ -2630,29 +2720,33 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-    def _get_category_image_path(self, cat_name):
+    def _get_category_image_b64(self, cat_name):
         try:
             self.cursor.execute("SELECT image_file FROM category_images WHERE category=?", (cat_name,))
             row = self.cursor.fetchone()
             if row and row[0]:
-                full_p = os.path.join(self._get_images_dir(), row[0])
+                val = row[0]
+                if val.startswith("b64:"):
+                    return val[4:]
+                full_p = os.path.join(self._get_images_dir(), val)
                 if os.path.exists(full_p):
-                    return full_p
+                    with open(full_p, "rb") as f:
+                        return base64.b64encode(f.read()).decode("utf-8")
         except Exception:
             pass
         return ""
 
-    def open_category_photos_dialog(self, e=None):
-        img_dir = self._get_images_dir()
-        allowed_ext = (".png", ".jpg", ".jpeg", ".webp")
-        try:
-            folder_files = sorted([
-                f for f in os.listdir(img_dir)
-                if os.path.isfile(os.path.join(img_dir, f)) and f.lower().endswith(allowed_ext)
-            ])
-        except Exception:
-            folder_files = []
+    def _normalize_user_path(self, raw_path):
+        p = (raw_path or "").strip().strip('"').strip("'")
+        if p.startswith("Internal storage/"):
+            p = "/storage/emulated/0/" + p[len("Internal storage/"):]
+        elif p.startswith("Internal Storage/"):
+            p = "/storage/emulated/0/" + p[len("Internal Storage/"):]
+        elif not p.startswith("/") and ("/" in p):
+            p = "/storage/emulated/0/" + p
+        return p
 
+    def open_category_photos_dialog(self, e=None):
         self.cursor.execute("SELECT DISTINCT category FROM products ORDER BY category")
         categories = [r[0] for r in self.cursor.fetchall()]
 
@@ -2660,61 +2754,82 @@ class SalesmanOrderAppPro:
             self.show_info_dialog("No Categories", "Add at least one product first to create categories.")
             return
 
-        def pick_photo_for_cat(cat_name):
-            if not folder_files:
-                self.show_info_dialog(
-                    "No Photos Found",
-                    "ফোনের File Manager দিয়ে নিচের ফোল্ডারে ছবি রাখো:\n\nDownload/EasyOrder_Images/\n\n(শুধু এই ফোল্ডারের ছবিই এখানে দেখাবে)",
-                )
-                return
+        def open_import_dialog(cat_name):
+            path_tf = ft.TextField(
+                label="Image Path (গ্যালারি থেকে কপি করা পাথ পেস্ট করো)",
+                hint_text="যেমন: Internal storage/Documents/pixelLab/img.jpg",
+                text_size=12,
+                multiline=True,
+                min_lines=2,
+                max_lines=3,
+            )
 
-            file_list_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, height=250)
+            def do_import(ev):
+                norm_p = self._normalize_user_path(path_tf.value)
+                if not norm_p:
+                    self.show_snack("ছবির পাথ পেস্ট করো!", is_error=True)
+                    return
 
-            def apply_img(fname):
-                self.cursor.execute(
-                    "INSERT OR REPLACE INTO category_images (category, image_file) VALUES (?, ?)",
-                    (cat_name, fname),
-                )
-                self.conn.commit()
-                sub_dlg.open = False
-                main_dlg.open = False
-                self.page.update()
-                self.show_snack(f"'{cat_name}' এর ছবি সেট হয়েছে!")
-                self.open_category_photos_dialog()
+                candidates = [
+                    norm_p,
+                    os.path.join("/storage/emulated/0/Download/EasyOrder_Images", os.path.basename(norm_p)),
+                    os.path.join("/sdcard/Download/EasyOrder_Images", os.path.basename(norm_p)),
+                ]
+                found_file = next((c for c in candidates if os.path.isfile(c)), None)
 
-            for fname in folder_files:
-                fpath = os.path.join(img_dir, fname)
-                file_list_col.controls.append(
-                    ft.Container(
-                        padding=6,
-                        bgcolor=self.theme["BG_COLOR"],
-                        border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                        border_radius=8,
-                        on_click=lambda ev, fn=fname: apply_img(fn),
-                        content=ft.Row(
-                            spacing=10,
-                            controls=[
-                                ft.Image(src=fpath, width=42, height=42, fit=ft.ImageFit.COVER, border_radius=6),
-                                ft.Text(fname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
-                            ],
-                        ),
+                if not found_file:
+                    self.show_info_dialog(
+                        "File Not Accessible",
+                        "ফোন এই ফোল্ডারে ঢুকতে দিচ্ছে না বা পাথ ভুল হয়েছে।\n\n"
+                        "গ্যালারি থেকে ছবির Details -> Local path কপি করে হুবহু পেস্ট করো।",
                     )
-                )
+                    return
 
-            def close_sub(ev):
-                sub_dlg.open = False
+                try:
+                    with open(found_file, "rb") as img_f:
+                        b64_str = base64.b64encode(img_f.read()).decode("utf-8")
+                    self.cursor.execute(
+                        "INSERT OR REPLACE INTO category_images (category, image_file) VALUES (?, ?)",
+                        (cat_name, "b64:" + b64_str),
+                    )
+                    self.conn.commit()
+                    imp_dlg.open = False
+                    main_dlg.open = False
+                    self.page.update()
+                    self.show_snack(f"'{cat_name}' এর ছবি সেভ হয়েছে!")
+                    self.open_category_photos_dialog()
+                except Exception as ex:
+                    self.show_info_dialog("Read Error", f"ছবিটি পড়া যায়নি: {ex}")
+
+            def close_imp(ev):
+                imp_dlg.open = False
                 self.page.update()
 
-            sub_dlg = ft.AlertDialog(
+            imp_dlg = ft.AlertDialog(
                 title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
                 content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
                 actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-                title=ft.Text(f"Select Photo: {cat_name}", size=14, weight=ft.FontWeight.BOLD),
-                content=ft.Column(tight=True, width=280, controls=[file_list_col]),
-                actions=[ft.TextButton("Cancel", on_click=close_sub)],
+                title=ft.Text(f"Set Photo: {cat_name}", size=14, weight=ft.FontWeight.BOLD),
+                content=ft.Column(
+                    tight=True,
+                    width=285,
+                    spacing=8,
+                    controls=[
+                        ft.Text(
+                            "গ্যালারি থেকে ছবির Details -> Local path কপি করে নিচে পেস্ট করো:",
+                            size=11,
+                            color=self.theme["TEXT_MUTED"],
+                        ),
+                        path_tf,
+                    ],
+                ),
+                actions=[
+                    ft.TextButton("Cancel", on_click=close_imp),
+                    ft.ElevatedButton("Save Photo", bgcolor=self.theme["ACCENT"], color="white", on_click=do_import),
+                ],
             )
-            self.page.overlay.append(sub_dlg)
-            sub_dlg.open = True
+            self.page.overlay.append(imp_dlg)
+            imp_dlg.open = True
             self.page.update()
 
         def clear_photo_for_cat(cat_name):
@@ -2727,10 +2842,10 @@ class SalesmanOrderAppPro:
 
         cats_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, height=270)
         for c_name in categories:
-            cur_path = self._get_category_image_path(c_name)
+            b64_data = self._get_category_image_b64(c_name)
             thumb = (
-                ft.Image(src=cur_path, width=38, height=38, fit=ft.ImageFit.COVER, border_radius=6)
-                if cur_path
+                ft.Image(src_base64=b64_data, width=38, height=38, fit=ft.ImageFit.COVER, border_radius=6)
+                if b64_data
                 else ft.Container(
                     width=38,
                     height=38,
@@ -2742,14 +2857,14 @@ class SalesmanOrderAppPro:
             )
             row_btns = [
                 ft.Container(
-                    padding=ft.padding.symmetric(horizontal=8, vertical=5),
+                    padding=ft.padding.symmetric(horizontal=9, vertical=5),
                     bgcolor=self.theme["SECONDARY"],
                     border_radius=6,
-                    on_click=lambda ev, c=c_name: pick_photo_for_cat(c),
+                    on_click=lambda ev, c=c_name: open_import_dialog(c),
                     content=ft.Text("Set", color="white", size=11, weight=ft.FontWeight.BOLD),
                 )
             ]
-            if cur_path:
+            if b64_data:
                 row_btns.append(
                     ft.IconButton(
                         icon=ft.Icons.DELETE,
@@ -2793,7 +2908,7 @@ class SalesmanOrderAppPro:
                 width=290,
                 spacing=6,
                 controls=[
-                    ft.Text(f"Folder: Download/EasyOrder_Images ({len(folder_files)} photos)", size=10.5, color=self.theme["TEXT_MUTED"]),
+                    ft.Text("Tap 'Set' to paste photo path from Gallery Details:", size=10.5, color=self.theme["TEXT_MUTED"]),
                     cats_col,
                 ],
             ),
@@ -2858,14 +2973,14 @@ class SalesmanOrderAppPro:
 
         cat_photo_btn = ft.Container(
             bgcolor=self.theme["SECONDARY"],
-            border_radius=8,
-            padding=ft.padding.symmetric(horizontal=10, vertical=7),
+            border_radius=7,
+            padding=ft.padding.symmetric(horizontal=8, vertical=6),
             on_click=self.open_category_photos_dialog,
             content=ft.Row(
                 spacing=4,
                 controls=[
-                    ft.Icon(ft.Icons.PHOTO_LIBRARY_ROUNDED, color="white", size=15),
-                    ft.Text("Category Photos", color="white", size=11.5, weight=ft.FontWeight.BOLD),
+                    ft.Icon(ft.Icons.PHOTO_LIBRARY_ROUNDED, color="white", size=14),
+                    ft.Text("Photos", color="white", size=11, weight=ft.FontWeight.BOLD),
                 ],
             ),
         )
@@ -2874,9 +2989,17 @@ class SalesmanOrderAppPro:
             padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=6,
                 controls=[
                     self._back_btn(self.show_home_screen),
-                    ft.Text("Manage Products", size=15, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Text(
+                        "Manage Products",
+                        size=14.5,
+                        weight=ft.FontWeight.BOLD,
+                        color=self.theme["TEXT_DARK"],
+                        expand=True,
+                    ),
                     cat_photo_btn,
                 ],
             ),
@@ -3468,16 +3591,16 @@ class SalesmanOrderAppPro:
                 sel_pcs = cat_selected_qty.get(c_name, 0)
                 is_cat_sel = sel_pcs > 0
                 item_cnt = cat_total_items.get(c_name, 0)
-                cat_img_path = self._get_category_image_path(c_name)
+                cat_b64 = self._get_category_image_b64(c_name)
 
-                if cat_img_path:
+                if cat_b64:
                     media_box = ft.Container(
                         width=76,
                         height=76,
                         border_radius=10,
                         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                         border=ft.border.all(1.5 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
-                        content=ft.Image(src=cat_img_path, width=76, height=76, fit=ft.ImageFit.COVER),
+                        content=ft.Image(src_base64=cat_b64, width=76, height=76, fit=ft.ImageFit.COVER),
                     )
                 else:
                     media_box = ft.Container(
