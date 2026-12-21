@@ -93,6 +93,7 @@ class SalesmanOrderAppPro:
         self.floating_bottom = ft.Column(spacing=0)
         self.nav_bar = ft.Row(spacing=0)
 
+        self._get_images_dir()
         self.init_db()
         self.apply_theme()
         self.setup_layout()
@@ -116,6 +117,17 @@ class SalesmanOrderAppPro:
             self.show_home_screen()
         else:
             self.show_login_screen()
+
+    def _get_images_dir(self):
+        img_dir = "/storage/emulated/0/Download/EasyOrder_Images"
+        try:
+            os.makedirs(img_dir, exist_ok=True)
+            return img_dir
+        except Exception:
+            base = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
+            fallback = os.path.join(base, "EasyOrder_Images")
+            os.makedirs(fallback, exist_ok=True)
+            return fallback
 
     def get_db_path(self):
         storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
@@ -198,6 +210,12 @@ class SalesmanOrderAppPro:
         """)
 
         self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS category_images (
+                category TEXT PRIMARY KEY,
+                image_file TEXT NOT NULL
+            )
+        """)
+        self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS shops (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
@@ -206,6 +224,7 @@ class SalesmanOrderAppPro:
                 area TEXT
             )
         """)
+
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -698,6 +717,9 @@ class SalesmanOrderAppPro:
         self.cursor.execute("SELECT name, price, category FROM products")
         products = [{"name": r[0], "price": r[1], "category": r[2]} for r in self.cursor.fetchall()]
 
+        self.cursor.execute("SELECT category, image_file FROM category_images")
+        cat_imgs = [{"category": r[0], "image_file": r[1]} for r in self.cursor.fetchall()]
+
         self.cursor.execute("SELECT name, phone, address, area FROM shops")
         shops = [{"name": r[0], "phone": r[1], "address": r[2], "area": r[3] or ""} for r in self.cursor.fetchall()]
 
@@ -736,6 +758,7 @@ class SalesmanOrderAppPro:
             "app": "EasyOrder",
             "backup_time": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
             "products": products,
+            "category_images": cat_imgs,
             "shops": shops,
             "orders": orders,
             "daily_notes": notes,
@@ -787,6 +810,7 @@ class SalesmanOrderAppPro:
             self.show_info_dialog("Invalid File", "This file is not a valid EasyOrder backup!")
             return
         prods = data.get("products", [])
+        cat_imgs = data.get("category_images", [])
         shops = data.get("shops", [])
         orders = data.get("orders", [])
         notes = data.get("daily_notes", [])
@@ -808,6 +832,13 @@ class SalesmanOrderAppPro:
                     self.cursor.executemany(
                         "INSERT INTO products (name, price, category) VALUES (?, ?, ?)",
                         [(p["name"], p["price"], p["category"]) for p in prods],
+                    )
+
+                if cat_imgs:
+                    self.cursor.execute("DELETE FROM category_images")
+                    self.cursor.executemany(
+                        "INSERT OR REPLACE INTO category_images (category, image_file) VALUES (?, ?)",
+                        [(c["category"], c["image_file"]) for c in cat_imgs],
                     )
 
                 if shops:
@@ -2599,6 +2630,178 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
+    def _get_category_image_path(self, cat_name):
+        try:
+            self.cursor.execute("SELECT image_file FROM category_images WHERE category=?", (cat_name,))
+            row = self.cursor.fetchone()
+            if row and row[0]:
+                full_p = os.path.join(self._get_images_dir(), row[0])
+                if os.path.exists(full_p):
+                    return full_p
+        except Exception:
+            pass
+        return ""
+
+    def open_category_photos_dialog(self, e=None):
+        img_dir = self._get_images_dir()
+        allowed_ext = (".png", ".jpg", ".jpeg", ".webp")
+        try:
+            folder_files = sorted([
+                f for f in os.listdir(img_dir)
+                if os.path.isfile(os.path.join(img_dir, f)) and f.lower().endswith(allowed_ext)
+            ])
+        except Exception:
+            folder_files = []
+
+        self.cursor.execute("SELECT DISTINCT category FROM products ORDER BY category")
+        categories = [r[0] for r in self.cursor.fetchall()]
+
+        if not categories:
+            self.show_info_dialog("No Categories", "Add at least one product first to create categories.")
+            return
+
+        def pick_photo_for_cat(cat_name):
+            if not folder_files:
+                self.show_info_dialog(
+                    "No Photos Found",
+                    "ফোনের File Manager দিয়ে নিচের ফোল্ডারে ছবি রাখো:\n\nDownload/EasyOrder_Images/\n\n(শুধু এই ফোল্ডারের ছবিই এখানে দেখাবে)",
+                )
+                return
+
+            file_list_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, height=250)
+
+            def apply_img(fname):
+                self.cursor.execute(
+                    "INSERT OR REPLACE INTO category_images (category, image_file) VALUES (?, ?)",
+                    (cat_name, fname),
+                )
+                self.conn.commit()
+                sub_dlg.open = False
+                main_dlg.open = False
+                self.page.update()
+                self.show_snack(f"'{cat_name}' এর ছবি সেট হয়েছে!")
+                self.open_category_photos_dialog()
+
+            for fname in folder_files:
+                fpath = os.path.join(img_dir, fname)
+                file_list_col.controls.append(
+                    ft.Container(
+                        padding=6,
+                        bgcolor=self.theme["BG_COLOR"],
+                        border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                        border_radius=8,
+                        on_click=lambda ev, fn=fname: apply_img(fn),
+                        content=ft.Row(
+                            spacing=10,
+                            controls=[
+                                ft.Image(src=fpath, width=42, height=42, fit=ft.ImageFit.COVER, border_radius=6),
+                                ft.Text(fname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                            ],
+                        ),
+                    )
+                )
+
+            def close_sub(ev):
+                sub_dlg.open = False
+                self.page.update()
+
+            sub_dlg = ft.AlertDialog(
+                title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+                content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+                actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
+                title=ft.Text(f"Select Photo: {cat_name}", size=14, weight=ft.FontWeight.BOLD),
+                content=ft.Column(tight=True, width=280, controls=[file_list_col]),
+                actions=[ft.TextButton("Cancel", on_click=close_sub)],
+            )
+            self.page.overlay.append(sub_dlg)
+            sub_dlg.open = True
+            self.page.update()
+
+        def clear_photo_for_cat(cat_name):
+            self.cursor.execute("DELETE FROM category_images WHERE category=?", (cat_name,))
+            self.conn.commit()
+            main_dlg.open = False
+            self.page.update()
+            self.show_snack(f"'{cat_name}' এর ছবি মুছে ফেলা হয়েছে!")
+            self.open_category_photos_dialog()
+
+        cats_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, height=270)
+        for c_name in categories:
+            cur_path = self._get_category_image_path(c_name)
+            thumb = (
+                ft.Image(src=cur_path, width=38, height=38, fit=ft.ImageFit.COVER, border_radius=6)
+                if cur_path
+                else ft.Container(
+                    width=38,
+                    height=38,
+                    border_radius=6,
+                    bgcolor=self.theme["STRIP_BG"],
+                    alignment=ft.alignment.center,
+                    content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=20, color=self.theme["SECONDARY"]),
+                )
+            )
+            row_btns = [
+                ft.Container(
+                    padding=ft.padding.symmetric(horizontal=8, vertical=5),
+                    bgcolor=self.theme["SECONDARY"],
+                    border_radius=6,
+                    on_click=lambda ev, c=c_name: pick_photo_for_cat(c),
+                    content=ft.Text("Set", color="white", size=11, weight=ft.FontWeight.BOLD),
+                )
+            ]
+            if cur_path:
+                row_btns.append(
+                    ft.IconButton(
+                        icon=ft.Icons.DELETE,
+                        icon_color="white",
+                        bgcolor=self.theme["DANGER"],
+                        icon_size=14,
+                        width=28,
+                        height=28,
+                        on_click=lambda ev, c=c_name: clear_photo_for_cat(c),
+                    )
+                )
+
+            cats_col.controls.append(
+                ft.Container(
+                    padding=6,
+                    bgcolor=self.theme["BG_COLOR"],
+                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                    border_radius=8,
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        controls=[
+                            thumb,
+                            ft.Text(c_name, size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                            ft.Row(spacing=4, controls=row_btns),
+                        ],
+                    ),
+                )
+            )
+
+        def close_main(ev):
+            main_dlg.open = False
+            self.page.update()
+
+        main_dlg = ft.AlertDialog(
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
+            title=ft.Text("Category Photos", size=15, weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                width=290,
+                spacing=6,
+                controls=[
+                    ft.Text(f"Folder: Download/EasyOrder_Images ({len(folder_files)} photos)", size=10.5, color=self.theme["TEXT_MUTED"]),
+                    cats_col,
+                ],
+            ),
+            actions=[ft.TextButton("Close", on_click=close_main)],
+        )
+        self.page.overlay.append(main_dlg)
+        main_dlg.open = True
+        self.page.update()
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -2653,13 +2856,28 @@ class SalesmanOrderAppPro:
     def show_manage_products_screen(self, e=None):
         self.clear_body()
 
+        cat_photo_btn = ft.Container(
+            bgcolor=self.theme["SECONDARY"],
+            border_radius=8,
+            padding=ft.padding.symmetric(horizontal=10, vertical=7),
+            on_click=self.open_category_photos_dialog,
+            content=ft.Row(
+                spacing=4,
+                controls=[
+                    ft.Icon(ft.Icons.PHOTO_LIBRARY_ROUNDED, color="white", size=15),
+                    ft.Text("Category Photos", color="white", size=11.5, weight=ft.FontWeight.BOLD),
+                ],
+            ),
+        )
+
         top_nav = ft.Container(
             padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
                     self._back_btn(self.show_home_screen),
-                    ft.Text("Add New Product", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Text("Manage Products", size=15, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    cat_photo_btn,
                 ],
             ),
         )
@@ -3206,7 +3424,6 @@ class SalesmanOrderAppPro:
                 ),
             )
         )
-
         cart_qty_map = {item["name"]: item["qty"] for item in self.cart}
         self.cursor.execute("SELECT name, category FROM products")
         cat_selected_qty = {}
@@ -3251,19 +3468,30 @@ class SalesmanOrderAppPro:
                 sel_pcs = cat_selected_qty.get(c_name, 0)
                 is_cat_sel = sel_pcs > 0
                 item_cnt = cat_total_items.get(c_name, 0)
+                cat_img_path = self._get_category_image_path(c_name)
 
-                img_placeholder = ft.Container(
-                    width=64,
-                    height=64,
-                    border_radius=10,
-                    bgcolor="#065F46" if (is_cat_sel and self.is_dark_mode) else ("#D1FAE5" if is_cat_sel else self.theme["STRIP_BG"]),
-                    alignment=ft.alignment.center,
-                    content=ft.Icon(
-                        ft.Icons.INVENTORY_2_ROUNDED,
-                        size=32,
-                        color=self.theme["ACCENT"] if is_cat_sel else cat_btn_fg,
-                    ),
-                )
+                if cat_img_path:
+                    media_box = ft.Container(
+                        width=76,
+                        height=76,
+                        border_radius=10,
+                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                        border=ft.border.all(1.5 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
+                        content=ft.Image(src=cat_img_path, width=76, height=76, fit=ft.ImageFit.COVER),
+                    )
+                else:
+                    media_box = ft.Container(
+                        width=76,
+                        height=76,
+                        border_radius=10,
+                        bgcolor="#065F46" if (is_cat_sel and self.is_dark_mode) else ("#D1FAE5" if is_cat_sel else self.theme["STRIP_BG"]),
+                        alignment=ft.alignment.center,
+                        content=ft.Icon(
+                            ft.Icons.INVENTORY_2_ROUNDED,
+                            size=34,
+                            color=self.theme["ACCENT"] if is_cat_sel else cat_btn_fg,
+                        ),
+                    )
 
                 badge_ctrl = (
                     ft.Container(
@@ -3279,7 +3507,7 @@ class SalesmanOrderAppPro:
                 row_btns.append(
                     ft.Container(
                         expand=True,
-                        height=148,
+                        height=156,
                         padding=10,
                         bgcolor=self.theme["HIGHLIGHT_BG"] if is_cat_sel else self.theme["CARD_BG"],
                         border=ft.border.all(1.8 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
@@ -3287,11 +3515,11 @@ class SalesmanOrderAppPro:
                         alignment=ft.alignment.center,
                         on_click=lambda ev, c=c_name: self.show_category_products_page(c),
                         content=ft.Column(
-                            spacing=6,
+                            spacing=5,
                             alignment=ft.MainAxisAlignment.CENTER,
                             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[
-                                img_placeholder,
+                                media_box,
                                 ft.Text(
                                     c_name,
                                     size=13,
