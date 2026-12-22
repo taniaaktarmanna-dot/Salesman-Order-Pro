@@ -2,7 +2,6 @@ import flet as ft
 import sqlite3
 import os
 import json
-import base64
 import traceback
 from datetime import datetime, timedelta
 
@@ -15,15 +14,6 @@ if hasattr(ft, "Border"):
 if hasattr(ft, "BorderRadius"):
     ft.border_radius = ft.BorderRadius
 
-class _ImageFitCompat:
-    COVER = getattr(ft, "BoxFit", None).COVER if hasattr(ft, "BoxFit") else "cover"
-    CONTAIN = getattr(ft, "BoxFit", None).CONTAIN if hasattr(ft, "BoxFit") else "contain"
-    FILL = getattr(ft, "BoxFit", None).FILL if hasattr(ft, "BoxFit") else "fill"
-
-try:
-    _ = ft.ImageFit
-except AttributeError:
-    ft.ImageFit = _ImageFitCompat
 if hasattr(ft, "Alignment"):
     class _AlignmentCompat(ft.Alignment):
         center = ft.Alignment(0, 0)
@@ -88,8 +78,6 @@ class SalesmanOrderAppPro:
         self.shop_address = ""
         self.order_discount = 0.0
         self.selected_area_filter = "All"
-        self._img_bytes_cache = {}
-        self._img_b64_cache = {}
 
         now_dt = datetime.now()
         today_str = now_dt.strftime("%Y-%m-%d")
@@ -104,7 +92,6 @@ class SalesmanOrderAppPro:
         self.floating_bottom = ft.Column(spacing=0)
         self.nav_bar = ft.Row(spacing=0)
 
-        self._get_images_dir()
         self.init_db()
         self.apply_theme()
         self.setup_layout()
@@ -134,15 +121,6 @@ class SalesmanOrderAppPro:
             self.show_home_screen()
         else:
             self.show_login_screen()
-
-    def _get_images_dir(self):
-        base = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
-        img_dir = os.path.join(base, "category_photos")
-        try:
-            os.makedirs(img_dir, exist_ok=True)
-        except Exception:
-            pass
-        return img_dir
 
     def get_db_path(self):
         storage_dir = os.getenv("FLET_APP_STORAGE_DATA")
@@ -188,6 +166,8 @@ class SalesmanOrderAppPro:
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
+        self.cursor.execute("PRAGMA journal_mode=WAL")
+        self.cursor.execute("PRAGMA synchronous=NORMAL")
 
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS app_settings (
@@ -223,12 +203,6 @@ class SalesmanOrderAppPro:
         """)
 
         self.cursor.execute("""
-            CREATE TABLE IF NOT EXISTS category_images (
-                category TEXT PRIMARY KEY,
-                image_file TEXT NOT NULL
-            )
-        """)
-        self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS shops (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
@@ -237,7 +211,6 @@ class SalesmanOrderAppPro:
                 area TEXT
             )
         """)
-
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS orders (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -387,7 +360,6 @@ class SalesmanOrderAppPro:
             self.page.launch_url(f"tel:{clean_p}")
         except Exception:
             self.show_info_dialog("Shop Phone", f"Call Number:\n{clean_p}")
-
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
             dlg.open = False
@@ -468,6 +440,7 @@ class SalesmanOrderAppPro:
         def handle_no(e):
             dlg.open = False
             self.page.update()
+
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
             content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
@@ -485,7 +458,6 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
             dt = datetime.strptime(current_date_str, "%Y-%m-%d")
@@ -499,8 +471,8 @@ class SalesmanOrderAppPro:
         def pick_quick(days_ago):
             chosen = (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
             dlg.open = False
-            self.page.update()
             on_select_callback(chosen)
+
         def apply_custom(ev):
             try:
                 y = int(yr_tf.value.strip())
@@ -508,7 +480,6 @@ class SalesmanOrderAppPro:
                 d = int(dy_tf.value.strip())
                 chosen = datetime(y, m, d).strftime("%Y-%m-%d")
                 dlg.open = False
-                self.page.update()
                 on_select_callback(chosen)
             except Exception:
                 self.show_snack("Invalid date! Check Year, Month, Day.", is_error=True)
@@ -652,7 +623,6 @@ class SalesmanOrderAppPro:
             border_color=self.theme["BORDER_COLOR"],
             text_size=14,
         )
-
         def do_login(ev):
             u_val = u_tf.value.strip()
             p_val = p_tf.value.strip()
@@ -670,6 +640,7 @@ class SalesmanOrderAppPro:
                 self.show_snack("Login Successful!")
             else:
                 self.show_snack("Invalid Username or Password!", is_error=True)
+
         title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         login_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=22),
@@ -719,9 +690,6 @@ class SalesmanOrderAppPro:
         self.cursor.execute("SELECT name, price, category FROM products")
         products = [{"name": r[0], "price": r[1], "category": r[2]} for r in self.cursor.fetchall()]
 
-        self.cursor.execute("SELECT category, image_file FROM category_images")
-        cat_imgs = [{"category": r[0], "image_file": r[1]} for r in self.cursor.fetchall()]
-
         self.cursor.execute("SELECT name, phone, address, area FROM shops")
         shops = [{"name": r[0], "phone": r[1], "address": r[2], "area": r[3] or ""} for r in self.cursor.fetchall()]
 
@@ -759,13 +727,11 @@ class SalesmanOrderAppPro:
             "app": "EasyOrder",
             "backup_time": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
             "products": products,
-            "category_images": cat_imgs,
             "shops": shops,
             "orders": orders,
             "daily_notes": notes,
             "due_ledger": dues,
         }
-
     def backup_data_safe(self, e=None):
         try:
             payload = self._collect_backup_payload()
@@ -810,8 +776,8 @@ class SalesmanOrderAppPro:
         if not isinstance(data, dict) or data.get("app") not in ("EasyOrder", "Easy Order"):
             self.show_info_dialog("Invalid File", "This file is not a valid EasyOrder backup!")
             return
+
         prods = data.get("products", [])
-        cat_imgs = data.get("category_images", [])
         shops = data.get("shops", [])
         orders = data.get("orders", [])
         notes = data.get("daily_notes", [])
@@ -834,15 +800,6 @@ class SalesmanOrderAppPro:
                         "INSERT INTO products (name, price, category) VALUES (?, ?, ?)",
                         [(p["name"], p["price"], p["category"]) for p in prods],
                     )
-
-                if cat_imgs:
-                    self.cursor.execute("DELETE FROM category_images")
-                    self.cursor.executemany(
-                        "INSERT OR REPLACE INTO category_images (category, image_file) VALUES (?, ?)",
-                        [(c["category"], c["image_file"]) for c in cat_imgs],
-                    )
-                    self._img_b64_cache.clear()
-                    self._img_bytes_cache.clear()
 
                 if shops:
                     self.cursor.execute("DELETE FROM shops")
@@ -1048,17 +1005,14 @@ class SalesmanOrderAppPro:
 
         def handle_backup(ev):
             dlg.open = False
-            self.page.update()
             self.backup_data_safe()
 
         def handle_restore(ev):
             dlg.open = False
-            self.page.update()
             self.restore_data_safe()
 
         def do_logout(ev):
             dlg.open = False
-            self.page.update()
             self.show_login_screen()
             self.show_snack("Logged out successfully!")
 
@@ -1198,7 +1152,6 @@ class SalesmanOrderAppPro:
         today_disc = res[4] or 0.0
         total_products = res[5] or 0
         today_sales = max(0.0, raw_sales - today_disc)
-
         icon_bg = "#0F172A" if self.is_dark_mode else self.theme["STRIP_BG"]
         def stat_card(title, val, accent_color, icon_name):
             return ft.Container(
@@ -1230,6 +1183,7 @@ class SalesmanOrderAppPro:
                     ],
                 ),
             )
+
         stats_grid = ft.Container(
             padding=ft.padding.symmetric(horizontal=15, vertical=1),
             content=ft.Column(
@@ -1371,7 +1325,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         def card_action_btn(text, icon_name, icon_color, on_click):
             return ft.Container(
                 expand=True,
@@ -1450,14 +1403,12 @@ class SalesmanOrderAppPro:
 
         def pick_this_month(ev):
             dlg.open = False
-            self.page.update()
             on_select(datetime.now().strftime("%Y-%m"))
 
         def pick_last_month(ev):
             first_day = datetime.now().replace(day=1)
             prev_month = (first_day - timedelta(days=1)).strftime("%Y-%m")
             dlg.open = False
-            self.page.update()
             on_select(prev_month)
 
         def apply_month(ev):
@@ -1466,7 +1417,6 @@ class SalesmanOrderAppPro:
                 m = int(mo_tf.value.strip())
                 chosen = datetime(y, m, 1).strftime("%Y-%m")
                 dlg.open = False
-                self.page.update()
                 on_select(chosen)
             except Exception:
                 self.show_snack("সঠিক বছর ও মাস দিন (যেমন 2026 এবং 12)!", is_error=True)
@@ -1516,7 +1466,6 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-
     def show_monthly_report_screen(self, selected_month=None):
         if isinstance(selected_month, str):
             self.report_filter_month = selected_month
@@ -1570,7 +1519,6 @@ class SalesmanOrderAppPro:
                 lines.append(f"- {pn}: {pq} pcs (Tk.{pt:,.0f})")
             lines.append("================================\n\n\n")
             self.send_to_bluetooth_printer("\n".join(lines), title="Monthly Report")
-
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         month_btn = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
@@ -1795,9 +1743,8 @@ class SalesmanOrderAppPro:
             )
             self.conn.commit()
             dlg.open = False
-            self.page.update()
-            self.show_snack("বাকি খাতায় হিসাব সেভ হয়েছে!")
             self.show_due_khata_screen()
+            self.show_snack("বাকি খাতায় হিসাব সেভ হয়েছে!")
 
         def close_dlg(ev):
             dlg.open = False
@@ -1826,7 +1773,6 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-
     def show_shop_due_history(self, shop_name, shop_phone=""):
         self.clear_body()
         self.cursor.execute(
@@ -1978,7 +1924,6 @@ class SalesmanOrderAppPro:
             self.show_shop_due_history(shop_name, shop_phone)
 
         self.show_confirm_dialog("Confirm Delete", "এই বাকি/জমা এন্ট্রিটি মুছে ফেলবেন?", do_del)
-
     def show_due_khata_screen(self, e=None):
         self.clear_body()
 
@@ -2116,7 +2061,6 @@ class SalesmanOrderAppPro:
 
         def go_edit(ev):
             dlg.open = False
-            self.page.update()
             self.open_edit_note_dialog(nid, title, content)
 
         dlg = ft.AlertDialog(
@@ -2174,9 +2118,8 @@ class SalesmanOrderAppPro:
             )
             self.conn.commit()
             dlg.open = False
-            self.page.update()
-            self.show_snack("নোট আপডেট হয়েছে!")
             self.show_daily_notes_screen()
+            self.show_snack("নোট আপডেট হয়েছে!")
 
         def close_dlg(ev):
             dlg.open = False
@@ -2199,7 +2142,6 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-
     def show_daily_notes_screen(self, e=None):
         self.clear_body()
 
@@ -2244,8 +2186,8 @@ class SalesmanOrderAppPro:
                 (title_val, content_val, stamp),
             )
             self.conn.commit()
-            self.show_snack("নোট সেভ হয়েছে!")
             self.show_daily_notes_screen()
+            self.show_snack("নোট সেভ হয়েছে!")
 
         form_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
@@ -2350,8 +2292,8 @@ class SalesmanOrderAppPro:
         def do_del():
             self.cursor.execute("DELETE FROM daily_notes WHERE id=?", (nid,))
             self.conn.commit()
-            self.show_snack("নোট মুছে ফেলা হয়েছে!")
             self.show_daily_notes_screen()
+            self.show_snack("নোট মুছে ফেলা হয়েছে!")
 
         self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
@@ -2375,9 +2317,8 @@ class SalesmanOrderAppPro:
                 )
                 self.conn.commit()
                 dlg.open = False
-                self.page.update()
-                self.show_snack("Shop updated successfully!")
                 self.show_manage_shops_screen()
+                self.show_snack("Shop updated successfully!")
             except sqlite3.IntegrityError:
                 self.show_snack("This shop name already exists!", is_error=True)
 
@@ -2435,8 +2376,8 @@ class SalesmanOrderAppPro:
                     (name, phone, addr, area),
                 )
                 self.conn.commit()
-                self.show_snack("Shop saved successfully!")
                 self.show_manage_shops_screen()
+                self.show_snack("Shop saved successfully!")
             except sqlite3.IntegrityError:
                 self.show_snack("This shop name already exists!", is_error=True)
 
@@ -2462,7 +2403,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         self.cursor.execute("SELECT id, name, phone, address, area FROM shops ORDER BY name")
         all_saved_shops = self.cursor.fetchall()
 
@@ -2593,187 +2533,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-    def _get_category_image_bytes(self, cat_name):
-        if cat_name in self._img_bytes_cache:
-            return self._img_bytes_cache[cat_name]
-        try:
-            self.cursor.execute("SELECT image_file FROM category_images WHERE category=?", (cat_name,))
-            row = self.cursor.fetchone()
-            if row and row[0]:
-                val = row[0]
-                raw_bytes = None
-                if val.startswith("b64:"):
-                    raw_bytes = base64.b64decode(val[4:])
-                else:
-                    full_p = os.path.join(self._get_images_dir(), val)
-                    if os.path.exists(full_p):
-                        with open(full_p, "rb") as f:
-                            raw_bytes = f.read()
-                self._img_bytes_cache[cat_name] = raw_bytes
-                return raw_bytes
-        except Exception:
-            pass
-        self._img_bytes_cache[cat_name] = None
-        return None
-    def open_category_photos_dialog(self, e=None):
-        self.cursor.execute("SELECT DISTINCT category FROM products ORDER BY category")
-        categories = [r[0] for r in self.cursor.fetchall()]
-
-        if not categories:
-            self.show_info_dialog("No Categories", "Add at least one product first to create categories.")
-            return
-
-        def open_import_dialog(cat_name):
-            b64_tf = ft.TextField(
-                label="Paste Base64 Image Text *",
-                hint_text="data:image/jpeg;base64,... অথবা শুধু Base64 কোড পেস্ট করো",
-                text_size=11,
-                multiline=True,
-                min_lines=3,
-                max_lines=5,
-            )
-
-            def do_import(ev):
-                raw = (b64_tf.value or "").strip()
-                if not raw:
-                    self.show_snack("ছবির Base64 কোড পেস্ট করো!", is_error=True)
-                    return
-
-                if "," in raw and raw.startswith("data:image"):
-                    raw = raw.split(",", 1)[1].strip()
-
-                try:
-                    decoded = base64.b64decode(raw, validate=True)
-                except Exception:
-                    self.show_snack("সঠিক Base64 ইমেজ কোড নয়!", is_error=True)
-                    return
-
-                self.cursor.execute(
-                    "INSERT OR REPLACE INTO category_images (category, image_file) VALUES (?, ?)",
-                    (cat_name, "b64:" + raw),
-                )
-                self.conn.commit()
-                self._img_bytes_cache[cat_name] = decoded
-                imp_dlg.open = False
-                main_dlg.open = False
-                self.page.update()
-                self.show_snack(f"'{cat_name}' এর ছবি সেভ হয়েছে!")
-                self.open_category_photos_dialog()
-
-            def close_imp(ev):
-                imp_dlg.open = False
-                self.page.update()
-
-            imp_dlg = ft.AlertDialog(
-                title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-                content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
-                actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-                title=ft.Text(f"Set Photo: {cat_name}", size=14, weight=ft.FontWeight.BOLD),
-                content=ft.Column(
-                    tight=True,
-                    width=285,
-                    spacing=8,
-                    controls=[
-                        ft.Text(
-                            "Image-to-Base64 থেকে ছবির কোড কপি করে নিচে পেস্ট করো (কোনো পারমিশন লাগবে না):",
-                            size=11,
-                            color=self.theme["TEXT_MUTED"],
-                        ),
-                        b64_tf,
-                    ],
-                ),
-                actions=[
-                    ft.TextButton("Cancel", on_click=close_imp),
-                    ft.ElevatedButton("Save Photo", bgcolor=self.theme["ACCENT"], color="white", on_click=do_import),
-                ],
-            )
-            self._open_overlay(imp_dlg)
-        def clear_photo_for_cat(cat_name):
-            self.cursor.execute("DELETE FROM category_images WHERE category=?", (cat_name,))
-            self.conn.commit()
-            self._img_bytes_cache.pop(cat_name, None)
-            main_dlg.open = False
-            self.page.update()
-            self.show_snack(f"'{cat_name}' এর ছবি মুছে ফেলা হয়েছে!")
-            self.open_category_photos_dialog()
-
-        cats_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, height=270)
-        fit_cover = ft.BoxFit.COVER if hasattr(ft, "BoxFit") else "cover"
-        for c_name in categories:
-            img_bytes = self._get_category_image_bytes(c_name)
-
-            thumb = (
-                ft.Image(src=img_bytes, width=38, height=38, fit=fit_cover, border_radius=6)
-                if img_bytes
-                else ft.Container(
-                    width=38,
-                    height=38,
-                    border_radius=6,
-                    bgcolor=self.theme["STRIP_BG"],
-                    alignment=ft.alignment.center,
-                    content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=20, color=self.theme["SECONDARY"]),
-                )
-            )
-            row_btns = [
-                ft.Container(
-                    padding=ft.padding.symmetric(horizontal=9, vertical=5),
-                    bgcolor=self.theme["SECONDARY"],
-                    border_radius=6,
-                    on_click=lambda ev, c=c_name: open_import_dialog(c),
-                    content=ft.Text("Set", color="white", size=11, weight=ft.FontWeight.BOLD),
-                )
-            ]
-            if img_bytes:
-                row_btns.append(
-                    ft.IconButton(
-                        icon=ft.Icons.DELETE,
-                        icon_color="white",
-                        bgcolor=self.theme["DANGER"],
-                        icon_size=14,
-                        width=28,
-                        height=28,
-                        on_click=lambda ev, c=c_name: clear_photo_for_cat(c),
-                    )
-                )
-
-            cats_col.controls.append(
-                ft.Container(
-                    padding=6,
-                    bgcolor=self.theme["BG_COLOR"],
-                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                    border_radius=8,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            thumb,
-                            ft.Text(c_name, size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
-                            ft.Row(spacing=4, controls=row_btns),
-                        ],
-                    ),
-                )
-            )
-
-        def close_main(ev):
-            main_dlg.open = False
-            self.page.update()
-
-        main_dlg = ft.AlertDialog(
-            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
-            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-            title=ft.Text("Category Photos", size=15, weight=ft.FontWeight.BOLD),
-            content=ft.Column(
-                tight=True,
-                width=290,
-                spacing=6,
-                controls=[
-                    ft.Text("Tap 'Set' to paste Base64 image code (100% offline & permission-free):", size=10.5, color=self.theme["TEXT_MUTED"]),
-                    cats_col,
-                ],
-            ),
-            actions=[ft.TextButton("Close", on_click=close_main)],
-        )
-        self._open_overlay(main_dlg)
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -2798,9 +2557,8 @@ class SalesmanOrderAppPro:
             )
             self.conn.commit()
             dlg.open = False
-            self.page.update()
-            self.show_snack("Product updated successfully!")
             self.show_manage_products_screen()
+            self.show_snack("Product updated successfully!")
 
         def close_dlg(ev):
             dlg.open = False
@@ -2822,17 +2580,9 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
+
     def show_manage_products_screen(self, e=None):
         self.clear_body()
-
-        cat_photo_btn = ft.IconButton(
-            icon=ft.Icons.PHOTO_LIBRARY_ROUNDED,
-            icon_color="white",
-            bgcolor=self.theme["PRIMARY"],
-            icon_size=20,
-            tooltip="Category Photos",
-            on_click=self.open_category_photos_dialog,
-        )
 
         top_nav = ft.Container(
             padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
@@ -2847,7 +2597,6 @@ class SalesmanOrderAppPro:
                         weight=ft.FontWeight.BOLD,
                         color=self.theme["TEXT_DARK"],
                     ),
-                    cat_photo_btn,
                 ],
             ),
         )
@@ -2868,9 +2617,8 @@ class SalesmanOrderAppPro:
                 return
             self.cursor.execute("INSERT INTO products (name, price, category) VALUES (?, ?, ?)", (name, val, cat))
             self.conn.commit()
-            self.show_snack("Product added!")
             self.show_manage_products_screen()
-
+            self.show_snack("Product added!")
         form_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=10,
@@ -3191,6 +2939,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
         search_results_col = ft.Column(spacing=4)
 
         def on_product_search(ev):
@@ -3392,6 +3141,7 @@ class SalesmanOrderAppPro:
                 ),
             )
         )
+
         cart_qty_map = {item["name"]: item["qty"] for item in self.cart}
         self.cursor.execute("SELECT name, category FROM products")
         cat_selected_qty = {}
@@ -3429,7 +3179,6 @@ class SalesmanOrderAppPro:
             return
 
         cat_btn_fg = "#60A5FA" if self.is_dark_mode else self.theme["SECONDARY"]
-        fit_cover = ft.BoxFit.COVER if hasattr(ft, "BoxFit") else "cover"
         cat_rows = []
         for i in range(0, len(categories), 2):
             row_btns = []
@@ -3437,30 +3186,19 @@ class SalesmanOrderAppPro:
                 sel_pcs = cat_selected_qty.get(c_name, 0)
                 is_cat_sel = sel_pcs > 0
                 item_cnt = cat_total_items.get(c_name, 0)
-                cat_bytes = self._get_category_image_bytes(c_name)
 
-                if cat_bytes:
-                    media_box = ft.Container(
-                        width=76,
-                        height=76,
-                        border_radius=10,
-                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-                        border=ft.border.all(1.5 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
-                        content=ft.Image(src=cat_bytes, width=76, height=76, fit=fit_cover),
-                    )
-                else:
-                    media_box = ft.Container(
-                        width=76,
-                        height=76,
-                        border_radius=10,
-                        bgcolor="#065F46" if (is_cat_sel and self.is_dark_mode) else ("#D1FAE5" if is_cat_sel else self.theme["STRIP_BG"]),
-                        alignment=ft.alignment.center,
-                        content=ft.Icon(
-                            ft.Icons.INVENTORY_2_ROUNDED,
-                            size=34,
-                            color=self.theme["ACCENT"] if is_cat_sel else cat_btn_fg,
-                        ),
-                    )
+                icon_box = ft.Container(
+                    width=34,
+                    height=34,
+                    border_radius=8,
+                    bgcolor="#065F46" if (is_cat_sel and self.is_dark_mode) else ("#D1FAE5" if is_cat_sel else self.theme["STRIP_BG"]),
+                    alignment=ft.alignment.center,
+                    content=ft.Icon(
+                        ft.Icons.INVENTORY_2_ROUNDED,
+                        size=18,
+                        color=self.theme["ACCENT"] if is_cat_sel else cat_btn_fg,
+                    ),
+                )
 
                 badge_ctrl = (
                     ft.Container(
@@ -3476,7 +3214,7 @@ class SalesmanOrderAppPro:
                 row_btns.append(
                     ft.Container(
                         expand=True,
-                        height=156,
+                        height=118,
                         padding=10,
                         bgcolor=self.theme["HIGHLIGHT_BG"] if is_cat_sel else self.theme["CARD_BG"],
                         border=ft.border.all(1.8 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
@@ -3488,14 +3226,14 @@ class SalesmanOrderAppPro:
                             alignment=ft.MainAxisAlignment.CENTER,
                             horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[
-                                media_box,
+                                icon_box,
                                 ft.Text(
                                     c_name,
-                                    size=13,
+                                    size=16,
                                     weight=ft.FontWeight.BOLD,
                                     color=self.theme["TEXT_DARK"],
                                     text_align=ft.TextAlign.CENTER,
-                                    max_lines=1,
+                                    max_lines=2,
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
                                 badge_ctrl,
@@ -3699,6 +3437,7 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
+
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
             "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
@@ -3850,6 +3589,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
+
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -4073,6 +3813,7 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
+
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.summary_filter_date = selected_date
