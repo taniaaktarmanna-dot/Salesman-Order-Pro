@@ -1,6 +1,7 @@
 import flet as ft
 import sqlite3
 import os
+import calendar
 import traceback
 from datetime import datetime, timedelta
 
@@ -83,6 +84,7 @@ class SalesmanOrderAppPro:
         self.orders_filter_date = today_str
         self.summary_filter_date = today_str
         self.report_filter_month = now_dt.strftime("%Y-%m")
+        self.report_tab = "products"
         self.current_tab = "Home"
 
         self.top_status_strip = ft.Container(height=28, bgcolor=self.theme["TOP_BAR_BG"])
@@ -151,17 +153,31 @@ class SalesmanOrderAppPro:
     def set_login_required(self, required: bool):
         self.set_setting("login_required", "1" if required else "0")
 
-    def get_daily_shop_target(self):
+    def get_monthly_total_target(self):
+        cur_month = datetime.now().strftime("%Y-%m")
+        saved_month = self.get_setting("monthly_target_month", "")
+        if saved_month != cur_month:
+            self.set_setting("monthly_target_month", cur_month)
+            self.set_setting("monthly_total_target", "0")
+            return 0.0
         try:
-            return max(1, int(self.get_setting("daily_shop_target", "15")))
+            return max(0.0, float(self.get_setting("monthly_total_target", "0")))
         except ValueError:
-            return 15
+            return 0.0
 
-    def get_daily_order_target(self):
-        try:
-            return max(1.0, float(self.get_setting("daily_order_target", "10000")))
-        except ValueError:
-            return 10000.0
+    def set_monthly_total_target(self, amount: float):
+        cur_month = datetime.now().strftime("%Y-%m")
+        self.set_setting("monthly_target_month", cur_month)
+        self.set_setting("monthly_total_target", str(max(0.0, amount)))
+
+    def get_remaining_working_days(self):
+        now_dt = datetime.now()
+        _, last_day = calendar.monthrange(now_dt.year, now_dt.month)
+        rem_days = 0
+        for d in range(now_dt.day, last_day + 1):
+            if datetime(now_dt.year, now_dt.month, d).weekday() != 4:
+                rem_days += 1
+        return max(1, rem_days)
     def init_db(self):
         self.conn = sqlite3.connect(self.get_db_path(), check_same_thread=False)
         self.cursor = self.conn.cursor()
@@ -175,8 +191,11 @@ class SalesmanOrderAppPro:
             )
         """)
         self.cursor.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('login_required', '0')")
-        self.cursor.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('daily_shop_target', '15')")
-        self.cursor.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('daily_order_target', '10000')")
+        self.cursor.execute("INSERT OR IGNORE INTO app_settings (key, value) VALUES ('monthly_total_target', '0')")
+        self.cursor.execute(
+            "INSERT OR IGNORE INTO app_settings (key, value) VALUES ('monthly_target_month', ?)",
+            (datetime.now().strftime("%Y-%m"),),
+        )
 
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS admin_auth (
@@ -200,7 +219,6 @@ class SalesmanOrderAppPro:
                 category TEXT NOT NULL
             )
         """)
-
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS shops (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,7 +241,19 @@ class SalesmanOrderAppPro:
                 discount REAL DEFAULT 0
             )
         """)
-
+        self.cursor.execute("""
+            CREATE TABLE IF NOT EXISTS delivered_orders (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                shop_name TEXT NOT NULL,
+                shop_phone TEXT,
+                shop_address TEXT,
+                product_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                total_price REAL NOT NULL,
+                order_date TEXT NOT NULL,
+                discount REAL DEFAULT 0
+            )
+        """)
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS due_ledger (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -258,6 +288,8 @@ class SalesmanOrderAppPro:
 
         self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_date ON orders(order_date)")
         self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_orders_shop_date ON orders(shop_name, order_date)")
+        self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_deliv_date ON delivered_orders(order_date)")
+        self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_deliv_shop_date ON delivered_orders(shop_name, order_date)")
         self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category)")
         self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_due_shop ON due_ledger(shop_name)")
         self.conn.commit()
@@ -422,7 +454,7 @@ class SalesmanOrderAppPro:
         )
         self._open_overlay(dlg)
 
-    def show_confirm_dialog(self, title, message, on_yes):
+    def show_confirm_dialog(self, title, message, on_yes, yes_color=None):
         def handle_yes(e):
             dlg.open = False
             self.page.update()
@@ -442,7 +474,7 @@ class SalesmanOrderAppPro:
                 ft.TextButton("No", on_click=handle_no),
                 ft.ElevatedButton(
                     "Yes",
-                    bgcolor=self.theme["DANGER"],
+                    bgcolor=yes_color if yes_color else self.theme["DANGER"],
                     color="white",
                     on_click=handle_yes,
                 ),
@@ -717,9 +749,10 @@ class SalesmanOrderAppPro:
             self.page.update()
 
         switch_pill.on_click = on_toggle_login
-        target_tf = ft.TextField(
-            label="Daily Shop Target",
-            value=str(self.get_daily_shop_target()),
+        cur_m_target = self.get_monthly_total_target()
+        total_target_tf = ft.TextField(
+            label="Total Target's (৳)",
+            value=f"{cur_m_target:g}" if cur_m_target > 0 else "",
             keyboard_type=ft.KeyboardType.NUMBER,
             text_size=12,
             height=36,
@@ -727,35 +760,15 @@ class SalesmanOrderAppPro:
             content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
 
-        def save_target(ev):
+        def save_total_target(ev):
             try:
-                t_val = max(1, int(target_tf.value.strip()))
-                self.set_setting("daily_shop_target", str(t_val))
+                t_val = max(0.0, float(total_target_tf.value.strip() or "0"))
+                self.set_monthly_total_target(t_val)
                 dlg.open = False
                 self.show_home_screen()
-                self.show_snack(f"Daily shop target set to {t_val} shops!")
-            except Exception:
-                self.show_snack("Enter a valid number!", is_error=True)
-        order_target_tf = ft.TextField(
-            label="Daily Order Target (৳)",
-            value=f"{self.get_daily_order_target():g}",
-            keyboard_type=ft.KeyboardType.NUMBER,
-            text_size=12,
-            height=36,
-            expand=True,
-            content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
-        )
-
-        def save_order_target(ev):
-            try:
-                o_val = max(1.0, float(order_target_tf.value.strip()))
-                self.set_setting("daily_order_target", str(o_val))
-                dlg.open = False
-                self.show_home_screen()
-                self.show_snack(f"Daily order target set to ৳ {o_val:,.0f}!")
+                self.show_snack(f"Total Target's set to ৳ {t_val:,.0f}!")
             except Exception:
                 self.show_snack("Enter a valid amount!", is_error=True)
-
         old_pass_tf = ft.TextField(
             label="Old Password *",
             password=True,
@@ -802,11 +815,6 @@ class SalesmanOrderAppPro:
             dlg.open = False
             self.page.update()
             self.show_snack("Username & Password updated!")
-
-        def do_logout(ev):
-            dlg.open = False
-            self.show_login_screen()
-            self.show_snack("Logged out successfully!")
 
         def close_dlg(ev):
             dlg.open = False
@@ -861,15 +869,13 @@ class SalesmanOrderAppPro:
                 scroll=ft.ScrollMode.AUTO,
                 controls=[
                     login_switch_box,
-                    ft.Row(spacing=6, controls=[target_tf, compact_btn("Set", self.theme["PRIMARY"], save_target, exp=False)]),
-                    ft.Row(spacing=6, controls=[order_target_tf, compact_btn("Set", self.theme["SECONDARY"], save_order_target, exp=False)]),
+                    ft.Row(spacing=6, controls=[total_target_tf, compact_btn("Set", self.theme["PRIMARY"], save_total_target, exp=False)]),
                     ft.Divider(height=4, color=self.theme["BORDER_COLOR"]),
                     ft.Text("Change Login Credentials:", size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
                     old_pass_tf,
                     new_user_tf,
                     new_pass_tf,
                     ft.Row(controls=[compact_btn("Update Login Info", self.theme["ACCENT"], save_credentials)]),
-                    ft.Row(controls=[compact_btn("Logout / Lock App", self.theme["DANGER"], do_logout)]),
                 ],
             ),
             actions=[
@@ -880,7 +886,9 @@ class SalesmanOrderAppPro:
     def show_home_screen(self, e=None):
         self.clear_body(scrollable=False)
         self.update_nav_bar("Home")
-        today = datetime.now().strftime("%Y-%m-%d")
+        now_dt = datetime.now()
+        today = now_dt.strftime("%Y-%m-%d")
+        cur_month = now_dt.strftime("%Y-%m")
 
         hdr = ft.Container(
             padding=ft.padding.only(left=15, right=15, top=6, bottom=0),
@@ -916,27 +924,29 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         self.cursor.execute(
             """
             SELECT
                 (SELECT SUM(total_price) FROM orders WHERE order_date=?),
-                (SELECT COUNT(DISTINCT shop_name) FROM orders WHERE order_date=?),
                 (SELECT SUM(quantity) FROM orders WHERE order_date=?),
                 (SELECT COUNT(DISTINCT product_name) FROM orders WHERE order_date=?),
                 (SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE order_date=? GROUP BY shop_name)),
-                (SELECT COUNT(*) FROM products)
+                (SELECT SUM(total_price) FROM delivered_orders WHERE order_date LIKE ?),
+                (SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY order_date, shop_name))
             """,
-            (today, today, today, today, today),
+            (today, today, today, today, f"{cur_month}%", f"{cur_month}%"),
         )
         res = self.cursor.fetchone()
-        raw_sales = res[0] or 0.0
-        today_shops = res[1] or 0
-        today_qty = res[2] or 0
-        today_unique_prods = res[3] or 0
-        today_disc = res[4] or 0.0
-        total_products = res[5] or 0
-        today_sales = max(0.0, raw_sales - today_disc)
+        raw_today_ord = res[0] or 0.0
+        today_qty = res[1] or 0
+        today_unique_prods = res[2] or 0
+        today_disc = res[3] or 0.0
+        raw_month_sales = res[4] or 0.0
+        month_disc = res[5] or 0.0
+
+        today_ordered = max(0.0, raw_today_ord - today_disc)
+        total_month_sales = max(0.0, raw_month_sales - month_disc)
+        total_month_target = self.get_monthly_total_target()
         icon_bg = "#0F172A" if self.is_dark_mode else self.theme["STRIP_BG"]
         def stat_card(title, val, accent_color, icon_name):
             return ft.Container(
@@ -977,23 +987,28 @@ class SalesmanOrderAppPro:
                     ft.Row(
                         spacing=8,
                         controls=[
-                            stat_card("Today's Ordered", f"৳ {today_sales:,.0f}", self.theme["SECONDARY"], ft.Icons.PAYMENTS_ROUNDED),
-                            stat_card("Today's Shops", str(today_shops), self.theme["ACCENT"], ft.Icons.STOREFRONT_ROUNDED),
+                            stat_card("Today's Ordered", f"৳ {today_ordered:,.0f}", self.theme["SECONDARY"], ft.Icons.PAYMENTS_ROUNDED),
+                            stat_card("Total Sales", f"৳ {total_month_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP_ROUNDED),
                         ],
                     ),
                     ft.Row(
                         spacing=8,
                         controls=[
                             stat_card("Today's SKU", f"{today_qty} pcs ({today_unique_prods})", self.theme["WARNING"], ft.Icons.SHOPPING_BAG_ROUNDED),
-                            stat_card("Total Products", str(total_products), self.theme["PRIMARY"], ft.Icons.INVENTORY_2_ROUNDED),
+                            stat_card("Total Target's", f"৳ {total_month_target:,.0f}", self.theme["PRIMARY"], ft.Icons.TRACK_CHANGES_ROUNDED),
                         ],
                     ),
                 ],
             ),
         )
-        shop_target = self.get_daily_shop_target()
-        pct = min(1.0, today_shops / shop_target)
-        pct_int = int(pct * 100)
+        rem_target = max(0.0, total_month_target - total_month_sales)
+        rem_days = self.get_remaining_working_days()
+        todays_target = (rem_target / rem_days) if rem_target > 0 else 0.0
+        if todays_target > 0:
+            today_pct = min(1.0, today_ordered / todays_target)
+        else:
+            today_pct = 1.0 if (total_month_target > 0 and rem_target <= 0) else 0.0
+        today_pct_int = int(today_pct * 100)
 
         target_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=1),
@@ -1008,13 +1023,13 @@ class SalesmanOrderAppPro:
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
                             ft.Text(
-                                f"Daily Shop Target: {today_shops} / {shop_target} Shops",
+                                f"Today's Targets: ৳ {today_ordered:,.0f} / ৳ {todays_target:,.0f}",
                                 size=11.5,
                                 weight=ft.FontWeight.BOLD,
                                 color=self.theme["TEXT_DARK"],
                             ),
                             ft.Text(
-                                f"{pct_int}%",
+                                f"{today_pct_int}%",
                                 size=11.5,
                                 weight=ft.FontWeight.BOLD,
                                 color=self.theme["ACCENT"],
@@ -1022,7 +1037,7 @@ class SalesmanOrderAppPro:
                         ],
                     ),
                     ft.ProgressBar(
-                        value=pct,
+                        value=today_pct,
                         height=7,
                         color=self.theme["ACCENT"],
                         bgcolor=self.theme["BTN_NEUTRAL"],
@@ -1031,9 +1046,8 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-        order_target = self.get_daily_order_target()
-        ord_pct = min(1.0, today_sales / order_target)
-        ord_pct_int = int(ord_pct * 100)
+        month_pct = min(1.0, total_month_sales / total_month_target) if total_month_target > 0 else 0.0
+        month_pct_int = int(month_pct * 100)
 
         order_target_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=1),
@@ -1048,13 +1062,13 @@ class SalesmanOrderAppPro:
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
                             ft.Text(
-                                f"Daily Order Target: ৳ {today_sales:,.0f} / ৳ {order_target:,.0f}",
+                                f"This Month Target's: ৳ {total_month_sales:,.0f} / ৳ {total_month_target:,.0f}",
                                 size=11.5,
                                 weight=ft.FontWeight.BOLD,
                                 color=self.theme["TEXT_DARK"],
                             ),
                             ft.Text(
-                                f"{ord_pct_int}%",
+                                f"{month_pct_int}%",
                                 size=11.5,
                                 weight=ft.FontWeight.BOLD,
                                 color=self.theme["SECONDARY"],
@@ -1062,7 +1076,7 @@ class SalesmanOrderAppPro:
                         ],
                     ),
                     ft.ProgressBar(
-                        value=ord_pct,
+                        value=month_pct,
                         height=7,
                         color=self.theme["SECONDARY"],
                         bgcolor=self.theme["BTN_NEUTRAL"],
@@ -1244,15 +1258,17 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-    def show_monthly_report_screen(self, selected_month=None):
+    def show_monthly_report_screen(self, selected_month=None, selected_tab=None):
         if isinstance(selected_month, str):
             self.report_filter_month = selected_month
+        if isinstance(selected_tab, str):
+            self.report_tab = selected_tab
 
         self.clear_body()
         m_prefix = self.report_filter_month
 
         self.cursor.execute(
-            "SELECT SUM(total_price), SUM(quantity), COUNT(DISTINCT shop_name), COUNT(DISTINCT order_date) FROM orders WHERE order_date LIKE ?",
+            "SELECT SUM(total_price), SUM(quantity), COUNT(DISTINCT shop_name), COUNT(DISTINCT order_date) FROM delivered_orders WHERE order_date LIKE ?",
             (f"{m_prefix}%",),
         )
         m_res = self.cursor.fetchone()
@@ -1262,47 +1278,57 @@ class SalesmanOrderAppPro:
         m_days = m_res[3] or 0
 
         self.cursor.execute(
-            "SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE order_date LIKE ? GROUP BY order_date, shop_name)",
+            "SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY order_date, shop_name)",
             (f"{m_prefix}%",),
         )
         m_disc = self.cursor.fetchone()[0] or 0.0
         m_net = max(0.0, m_raw - m_disc)
 
         self.cursor.execute(
-            "SELECT product_name, SUM(quantity) as q, SUM(total_price) FROM orders WHERE order_date LIKE ? GROUP BY product_name ORDER BY q DESC LIMIT 10",
+            "SELECT product_name, SUM(quantity) as q, SUM(total_price) FROM delivered_orders WHERE order_date LIKE ? GROUP BY product_name ORDER BY q DESC",
             (f"{m_prefix}%",),
         )
         top_prods = self.cursor.fetchall()
 
         self.cursor.execute(
-            "SELECT shop_name, SUM(total_price) as s FROM orders WHERE order_date LIKE ? GROUP BY shop_name ORDER BY s DESC LIMIT 5",
+            """
+            SELECT shop_name, SUM(sub_t - disc_t) as net_s
+            FROM (
+                SELECT shop_name, order_date, SUM(total_price) as sub_t, MAX(COALESCE(discount, 0)) as disc_t
+                FROM delivered_orders
+                WHERE order_date LIKE ?
+                GROUP BY shop_name, order_date
+            )
+            GROUP BY shop_name
+            ORDER BY net_s DESC
+            """,
             (f"{m_prefix}%",),
         )
         top_shops = self.cursor.fetchall()
-
         def print_monthly(ev=None):
             lines = [
                 "================================",
                 "EasyOrder",
-                f"MONTHLY REPORT - {m_prefix}",
+                f"MONTHLY SALES REPORT - {m_prefix}",
                 "--------------------------------",
                 f"Active Days: {m_days} days",
                 f"Shops Covered: {m_shops} shops",
                 f"Total Quantity: {m_qty} pcs",
-                f"Net Monthly Order: Tk.{m_net:,.0f}",
+                f"Net Monthly Sales: Tk.{m_net:,.0f}",
                 "--------------------------------",
-                "TOP PRODUCTS:",
+                "SELLING PRODUCTS:",
             ]
             for pn, pq, pt in top_prods:
                 lines.append(f"- {pn}: {pq} pcs (Tk.{pt:,.0f})")
             lines.append("================================\n\n\n")
             self.send_to_bluetooth_printer("\n".join(lines), title="Monthly Report")
+
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         month_btn = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
             padding=ft.padding.symmetric(horizontal=9, vertical=6),
             border_radius=6,
-            on_click=lambda e: self._open_month_picker(m_prefix, lambda m: self.show_monthly_report_screen(m)),
+            on_click=lambda e: self._open_month_picker(m_prefix, lambda m: self.show_monthly_report_screen(selected_month=m)),
             content=ft.Row(
                 spacing=4,
                 controls=[
@@ -1337,7 +1363,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         summary_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=12,
@@ -1350,7 +1375,7 @@ class SalesmanOrderAppPro:
                     ft.Row(
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         controls=[
-                            ft.Text("Net Monthly Order:", size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                            ft.Text("Net Monthly Sales:", size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
                             ft.Text(f"৳ {m_net:,.0f}", size=18, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
                         ],
                     ),
@@ -1367,67 +1392,101 @@ class SalesmanOrderAppPro:
             ),
         )
 
-        self.frozen_top.controls.extend([top_nav, summary_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        is_prod_tab = self.report_tab == "products"
+        tab_bar = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15, vertical=4),
+            padding=3,
+            bgcolor=self.theme["BTN_NEUTRAL"],
+            border_radius=8,
+            content=ft.Row(
+                spacing=4,
+                controls=[
+                    ft.Container(
+                        expand=True,
+                        padding=ft.padding.symmetric(vertical=7, horizontal=4),
+                        border_radius=6,
+                        alignment=ft.alignment.center,
+                        bgcolor=self.theme["PRIMARY"] if is_prod_tab else "transparent",
+                        on_click=lambda e: self.show_monthly_report_screen(selected_tab="products"),
+                        content=ft.Text(
+                            "Total Selling products",
+                            size=11,
+                            weight=ft.FontWeight.BOLD,
+                            color="white" if is_prod_tab else self.theme["TEXT_DARK"],
+                            text_align=ft.TextAlign.CENTER,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                    ),
+                    ft.Container(
+                        expand=True,
+                        padding=ft.padding.symmetric(vertical=7, horizontal=4),
+                        border_radius=6,
+                        alignment=ft.alignment.center,
+                        bgcolor=self.theme["PRIMARY"] if not is_prod_tab else "transparent",
+                        on_click=lambda e: self.show_monthly_report_screen(selected_tab="shops"),
+                        content=ft.Text(
+                            "Total Orders Shop",
+                            size=11,
+                            weight=ft.FontWeight.BOLD,
+                            color="white" if not is_prod_tab else self.theme["TEXT_DARK"],
+                            text_align=ft.TextAlign.CENTER,
+                            max_lines=1,
+                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ),
+                    ),
+                ],
+            ),
+        )
 
-        if not top_prods:
+        self.frozen_top.controls.extend([top_nav, summary_card, tab_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        if not top_prods and not top_shops:
             self.body_area.controls.append(
                 self._empty_state_card(
                     ft.Icons.BAR_CHART_ROUNDED,
-                    f"No Orders in {m_prefix}",
-                    "Select another month above or place orders to view monthly analytics.",
+                    f"No Delivered Sales in {m_prefix}",
+                    "Confirm deliveries from Orders page to see monthly sales report.",
                 )
             )
             self.page.update()
             return
 
-        sec_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-        self.body_area.controls.append(
-            ft.Container(
-                padding=ft.padding.only(left=15, right=15, top=4),
-                content=ft.Text("Top Selling Products (This Month)", size=13, weight=ft.FontWeight.BOLD, color=sec_fg),
-            )
-        )
-        for idx, (pn, pq, pt) in enumerate(top_prods, start=1):
-            self.body_area.controls.append(
-                ft.Container(
-                    margin=ft.margin.symmetric(horizontal=15, vertical=2),
-                    padding=ft.padding.symmetric(horizontal=12, vertical=8),
-                    bgcolor=self.theme["CARD_BG"],
-                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                    border_radius=6,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Text(f"{idx}. {pn}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
-                            ft.Text(f"{pq} pcs | ৳{pt:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
-                        ],
-                    ),
+        if is_prod_tab:
+            for idx, (pn, pq, pt) in enumerate(top_prods, start=1):
+                self.body_area.controls.append(
+                    ft.Container(
+                        margin=ft.margin.symmetric(horizontal=15, vertical=2),
+                        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+                        bgcolor=self.theme["CARD_BG"],
+                        border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                        border_radius=6,
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(f"{idx}. {pn}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                                ft.Text(f"{pq} pcs | ৳{pt:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                            ],
+                        ),
+                    )
                 )
-            )
-
-        self.body_area.controls.append(
-            ft.Container(
-                padding=ft.padding.only(left=15, right=15, top=8),
-                content=ft.Text("Top Shops (This Month)", size=13, weight=ft.FontWeight.BOLD, color=sec_fg),
-            )
-        )
-        for idx, (sn, st) in enumerate(top_shops, start=1):
-            self.body_area.controls.append(
-                ft.Container(
-                    margin=ft.margin.symmetric(horizontal=15, vertical=2),
-                    padding=ft.padding.symmetric(horizontal=12, vertical=8),
-                    bgcolor=self.theme["CARD_BG"],
-                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                    border_radius=6,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Text(f"{idx}. {sn}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
-                            ft.Text(f"৳ {st:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
-                        ],
-                    ),
+        else:
+            for idx, (sn, st) in enumerate(top_shops, start=1):
+                self.body_area.controls.append(
+                    ft.Container(
+                        margin=ft.margin.symmetric(horizontal=15, vertical=2),
+                        padding=ft.padding.symmetric(horizontal=12, vertical=8),
+                        bgcolor=self.theme["CARD_BG"],
+                        border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                        border_radius=6,
+                        content=ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(f"{idx}. {sn}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                                ft.Text(f"৳ {st:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
+                            ],
+                        ),
+                    )
                 )
-            )
 
         self.page.update()
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone=""):
@@ -1466,7 +1525,7 @@ class SalesmanOrderAppPro:
             self.page.update()
 
         shop_tf = ft.TextField(
-            label="Shop Name *",
+            label="SHOP NAME",
             value=preset_shop,
             text_size=13,
             height=38,
@@ -1486,7 +1545,6 @@ class SalesmanOrderAppPro:
             height=38,
             content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
-
         btn_due = ft.Container(
             expand=True,
             padding=ft.padding.symmetric(vertical=8),
@@ -1632,7 +1690,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         bal_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=10,
@@ -1789,7 +1846,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_nav, summary_strip, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         if not shop_rows:
             self.body_area.controls.append(
                 self._empty_state_card(
@@ -1824,26 +1880,12 @@ class SalesmanOrderAppPro:
                                     ft.Text(f"বাকি: ৳{bal:,.0f}" if bal > 0 else "পরিশোধিত (Paid)", size=12, weight=ft.FontWeight.BOLD, color=bal_color),
                                 ],
                             ),
-                            ft.Row(
-                                spacing=4,
-                                controls=[
-                                    ft.Container(
-                                        padding=ft.padding.symmetric(horizontal=9, vertical=6),
-                                        border_radius=6,
-                                        bgcolor=self.theme["ACCENT"],
-                                        on_click=lambda e, n=sname, p=sphone: self.open_due_entry_dialog("PAY", n, p),
-                                        content=ft.Text("জমা", color="white", size=11, weight=ft.FontWeight.BOLD),
-                                    ),
-                                    ft.IconButton(
-                                        icon=ft.Icons.CALL,
-                                        icon_color="white",
-                                        bgcolor=self.theme["SECONDARY"],
-                                        icon_size=15,
-                                        width=30,
-                                        height=30,
-                                        on_click=lambda e, p=sphone: self._call_shop(p),
-                                    ),
-                                ],
+                            ft.Container(
+                                padding=ft.padding.symmetric(horizontal=10, vertical=6),
+                                border_radius=6,
+                                bgcolor=self.theme["ACCENT"],
+                                on_click=lambda e, n=sname, p=sphone: self.open_due_entry_dialog("PAY", n, p),
+                                content=ft.Text("জমা", color="white", size=11, weight=ft.FontWeight.BOLD),
                             ),
                         ],
                     ),
@@ -1852,7 +1894,7 @@ class SalesmanOrderAppPro:
 
         self.page.update()
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
-        e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
+        e_name = ft.TextField(label="SHOP NAME", value=cur_name, text_size=14)
         e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
         e_area = ft.TextField(label="Area / Market (e.g. Bazar)", value=cur_area or "", text_size=14)
         e_addr = ft.TextField(label="Shop Address", value=cur_addr or "", text_size=14)
@@ -1863,7 +1905,7 @@ class SalesmanOrderAppPro:
             n_area = e_area.value.strip()
             n_addr = e_addr.value.strip()
             if not n_name:
-                self.show_snack("Please enter Shop Name!", is_error=True)
+                self.show_snack("Please enter SHOP NAME!", is_error=True)
                 return
             try:
                 self.cursor.execute(
@@ -1897,7 +1939,6 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
 
@@ -1912,7 +1953,7 @@ class SalesmanOrderAppPro:
             ),
         )
 
-        s_name = ft.TextField(label="Shop Name *", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        s_name = ft.TextField(label="SHOP NAME", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         s_phone = ft.TextField(label="Phone Number", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=13, height=38, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         s_area = ft.TextField(label="Area / Route", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=13, height=38, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         s_addr = ft.TextField(label="Shop Address", bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["BORDER_COLOR"], text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
@@ -1923,7 +1964,7 @@ class SalesmanOrderAppPro:
             area = s_area.value.strip()
             addr = s_addr.value.strip()
             if not name:
-                self.show_snack("Please enter Shop Name!", is_error=True)
+                self.show_snack("Please enter SHOP NAME!", is_error=True)
                 return
             try:
                 self.cursor.execute(
@@ -2007,7 +2048,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([top_nav, form_card, list_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         if not filtered_shops:
             self.body_area.controls.append(
                 self._empty_state_card(
@@ -2379,6 +2419,7 @@ class SalesmanOrderAppPro:
             actions=[ft.TextButton("Close", on_click=close_dlg)],
         )
         self._open_overlay(dlg)
+
     def set_cart_exact_qty(self, name, price, new_qty, refresh_ui=False):
         if new_qty <= 0:
             self.cart = [item for item in self.cart if item["name"] != name]
@@ -2395,7 +2436,6 @@ class SalesmanOrderAppPro:
 
         if refresh_ui:
             self.show_order_screen()
-
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -2436,7 +2476,7 @@ class SalesmanOrderAppPro:
             self.show_order_screen()
 
         tf_name = ft.TextField(
-            label="Shop Name *",
+            label="SHOP NAME",
             value=self.shop_name,
             bgcolor=self.theme["ENTRY_BG"],
             border_color=self.theme["BORDER_COLOR"],
@@ -2949,13 +2989,14 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card_box)
 
         self.page.update()
+
     def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
         addr = self.shop_address.strip()
 
         if not shop:
-            self.show_snack("Please enter Shop Name!", is_error=True)
+            self.show_snack("Please enter SHOP NAME!", is_error=True)
             return
         if not self.cart:
             self.show_snack("Please add at least one product!", is_error=True)
@@ -2992,6 +3033,48 @@ class SalesmanOrderAppPro:
             self.show_snack("Order saved successfully!")
         except Exception as ex:
             self.show_info_dialog("Database Error", f"Could not save order: {ex}")
+    def confirm_day_delivery(self, target_date):
+        self.cursor.execute(
+            "SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, COALESCE(discount, 0) FROM orders WHERE order_date=?",
+            (target_date,),
+        )
+        rows = self.cursor.fetchall()
+        if not rows:
+            self.show_snack(f"No orders found on {target_date} to deliver!", is_error=True)
+            return
+
+        def do_deliver():
+            self.cursor.execute("DELETE FROM delivered_orders WHERE order_date=?", (target_date,))
+            self.cursor.executemany(
+                """
+                INSERT INTO delivered_orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            self.conn.commit()
+            self.show_orders_list_screen(target_date)
+            self.show_snack(f"Delivery confirmed for {target_date}! Added to Monthly Sales.")
+
+        self.show_confirm_dialog(
+            "Confirm Delivery",
+            f"Confirm delivery of all listed orders on {target_date}? This will update Monthly Report & Total Sales.",
+            do_deliver,
+            yes_color=self.theme["ACCENT"],
+        )
+
+    def delete_shop_memo(self, shop_name, target_date):
+        def do_del():
+            self.cursor.execute("DELETE FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            self.conn.commit()
+            self.show_orders_list_screen(target_date)
+            self.show_snack(f"Memo for {shop_name} deleted!")
+
+        self.show_confirm_dialog(
+            "Delete Memo",
+            f"Delete entire order memo for {shop_name} on {target_date}?",
+            do_del,
+        )
 
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
@@ -3039,6 +3122,7 @@ class SalesmanOrderAppPro:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
+
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.orders_filter_date = selected_date
@@ -3053,46 +3137,56 @@ class SalesmanOrderAppPro:
         )
         shops = self.cursor.fetchall()
 
+        self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE order_date=?", (target_date,))
+        is_delivered = (self.cursor.fetchone()[0] or 0) > 0
+
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cal_box = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
-            padding=ft.padding.symmetric(horizontal=8, vertical=6),
+            padding=ft.padding.symmetric(horizontal=7, vertical=6),
             border_radius=6,
             on_click=lambda e: self.open_date_picker(target_date, lambda d: self.show_orders_list_screen(d)),
             content=ft.Row(
-                spacing=4,
+                spacing=3,
                 controls=[
-                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=14, color=drop_fg),
-                    ft.Text(target_date, size=12, weight=ft.FontWeight.BOLD, color=drop_fg),
+                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=13, color=drop_fg),
+                    ft.Text(target_date, size=11, weight=ft.FontWeight.BOLD, color=drop_fg),
                 ],
             ),
         )
 
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
-            padding=ft.padding.symmetric(horizontal=16, vertical=10),
+            padding=ft.padding.symmetric(horizontal=12, vertical=9),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=4,
                 controls=[
-                    ft.Row(
-                        spacing=8,
-                        expand=True,
-                        controls=[
-                            ft.Text(
-                                f"Total Orders ({len(shops)})",
-                                size=14,
-                                weight=ft.FontWeight.BOLD,
-                                color=self.theme["TEXT_DARK"],
-                            ),
-                            cal_box,
-                        ],
+                    ft.Text(
+                        f"Orders ({len(shops)})",
+                        size=13.5,
+                        weight=ft.FontWeight.BOLD,
+                        color=self.theme["TEXT_DARK"],
+                    ),
+                    cal_box,
+                    ft.IconButton(
+                        icon=ft.Icons.LOCAL_SHIPPING_ROUNDED,
+                        icon_color="white",
+                        bgcolor=self.theme["ACCENT"] if is_delivered else self.theme["WARNING"],
+                        icon_size=18,
+                        width=34,
+                        height=34,
+                        tooltip="Confirm Delivery (Send to Monthly Sales)",
+                        on_click=lambda e, d=target_date: self.confirm_day_delivery(d),
                     ),
                     ft.IconButton(
                         icon=ft.Icons.PRINT,
                         icon_color="white",
                         bgcolor=self.theme["PRIMARY"],
-                        icon_size=20,
+                        icon_size=18,
+                        width=34,
+                        height=34,
                         tooltip="Print All Memos",
                         on_click=lambda e, d=target_date: self.print_all_memos_for_date(d),
                     ),
@@ -3255,6 +3349,16 @@ class SalesmanOrderAppPro:
                                         tooltip="Print / Share Memo",
                                         on_click=print_single_memo,
                                     ),
+                                    ft.IconButton(
+                                        icon=ft.Icons.DELETE,
+                                        icon_color="white",
+                                        bgcolor=self.theme["DANGER"],
+                                        icon_size=17,
+                                        width=34,
+                                        height=34,
+                                        tooltip="Delete Memo",
+                                        on_click=lambda e, s=shop_name, d=target_date: self.delete_shop_memo(s, d),
+                                    ),
                                 ],
                             ),
                         ],
@@ -3331,6 +3435,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
+
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -3375,6 +3480,7 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
+
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.summary_filter_date = selected_date
