@@ -1,7 +1,6 @@
 import flet as ft
 import sqlite3
 import os
-import json
 import traceback
 from datetime import datetime, timedelta
 
@@ -222,14 +221,6 @@ class SalesmanOrderAppPro:
                 total_price REAL NOT NULL,
                 order_date TEXT NOT NULL,
                 discount REAL DEFAULT 0
-            )
-        """)
-        self.cursor.execute("""
-            CREATE TABLE IF NOT EXISTS daily_notes (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                title TEXT NOT NULL,
-                content TEXT NOT NULL,
-                note_date TEXT NOT NULL
             )
         """)
 
@@ -676,197 +667,6 @@ class SalesmanOrderAppPro:
 
         self.body_area.controls.extend([top_bar, center_box])
         self.page.update()
-    def _get_backup_dir(self):
-        b_dir = "/storage/emulated/0/Download/EasyOrder_Backup"
-        try:
-            os.makedirs(b_dir, exist_ok=True)
-            return b_dir
-        except Exception:
-            fallback = os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd()
-            os.makedirs(fallback, exist_ok=True)
-            return fallback
-
-    def _collect_backup_payload(self):
-        self.cursor.execute("SELECT name, price, category FROM products")
-        products = [{"name": r[0], "price": r[1], "category": r[2]} for r in self.cursor.fetchall()]
-
-        self.cursor.execute("SELECT name, phone, address, area FROM shops")
-        shops = [{"name": r[0], "phone": r[1], "address": r[2], "area": r[3] or ""} for r in self.cursor.fetchall()]
-
-        self.cursor.execute("SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount FROM orders")
-        orders = [
-            {
-                "shop_name": r[0],
-                "shop_phone": r[1],
-                "shop_address": r[2],
-                "product_name": r[3],
-                "quantity": r[4],
-                "total_price": r[5],
-                "order_date": r[6],
-                "discount": r[7] or 0.0,
-            }
-            for r in self.cursor.fetchall()
-        ]
-        self.cursor.execute("SELECT title, content, note_date FROM daily_notes")
-        notes = [{"title": r[0], "content": r[1], "note_date": r[2]} for r in self.cursor.fetchall()]
-
-        self.cursor.execute("SELECT shop_name, shop_phone, entry_type, amount, note, entry_date FROM due_ledger")
-        dues = [
-            {
-                "shop_name": r[0],
-                "shop_phone": r[1] or "",
-                "entry_type": r[2],
-                "amount": r[3],
-                "note": r[4] or "",
-                "entry_date": r[5],
-            }
-            for r in self.cursor.fetchall()
-        ]
-
-        return {
-            "app": "EasyOrder",
-            "backup_time": datetime.now().strftime("%Y-%m-%d %I:%M %p"),
-            "products": products,
-            "shops": shops,
-            "orders": orders,
-            "daily_notes": notes,
-            "due_ledger": dues,
-        }
-    def backup_data_safe(self, e=None):
-        try:
-            payload = self._collect_backup_payload()
-            b_dir = self._get_backup_dir()
-            today_tag = datetime.now().strftime("%Y-%m-%d")
-            dated_path = os.path.join(b_dir, f"easyorder_backup_{today_tag}.json")
-            latest_path = os.path.join(b_dir, "latest_backup.json")
-
-            for fpath in (dated_path, latest_path):
-                with open(fpath, "w", encoding="utf-8") as f:
-                    json.dump(payload, f, ensure_ascii=False, indent=2)
-
-            self.show_info_dialog(
-                "Backup Successful",
-                f"Saved to Download/EasyOrder_Backup/\n\n"
-                f"• Orders: {len(payload['orders'])}\n"
-                f"• Shops: {len(payload['shops'])}\n"
-                f"• Products: {len(payload['products'])}\n"
-                f"• Due Entries: {len(payload['due_ledger'])}\n"
-                f"• Notes: {len(payload['daily_notes'])}",
-            )
-        except Exception as ex:
-            self.show_info_dialog("Backup Error", f"Could not create backup: {ex}")
-    def restore_data_safe(self, e=None):
-        b_dir = self._get_backup_dir()
-        latest_path = os.path.join(b_dir, "latest_backup.json")
-
-        if not os.path.exists(latest_path):
-            self.show_info_dialog(
-                "No Backup Found",
-                "No backup file found at:\nDownload/EasyOrder_Backup/latest_backup.json",
-            )
-            return
-
-        try:
-            with open(latest_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception as ex:
-            self.show_info_dialog("Invalid Backup File", f"Backup file is corrupted: {ex}")
-            return
-
-        if not isinstance(data, dict) or data.get("app") not in ("EasyOrder", "Easy Order"):
-            self.show_info_dialog("Invalid File", "This file is not a valid EasyOrder backup!")
-            return
-
-        prods = data.get("products", [])
-        shops = data.get("shops", [])
-        orders = data.get("orders", [])
-        notes = data.get("daily_notes", [])
-        dues = data.get("due_ledger", [])
-
-        if len(prods) == 0 and len(shops) == 0 and len(orders) == 0 and len(notes) == 0 and len(dues) == 0:
-            self.show_info_dialog("Empty Backup", "Backup file has 0 records! Restore cancelled to protect current data.")
-            return
-
-        b_time = data.get("backup_time", "Unknown")
-        def apply_restore():
-            try:
-                safety_path = os.path.join(b_dir, "auto_safety_before_restore.json")
-                with open(safety_path, "w", encoding="utf-8") as sf:
-                    json.dump(self._collect_backup_payload(), sf, ensure_ascii=False, indent=2)
-
-                if prods:
-                    self.cursor.execute("DELETE FROM products")
-                    self.cursor.executemany(
-                        "INSERT INTO products (name, price, category) VALUES (?, ?, ?)",
-                        [(p["name"], p["price"], p["category"]) for p in prods],
-                    )
-
-                if shops:
-                    self.cursor.execute("DELETE FROM shops")
-                    self.cursor.executemany(
-                        "INSERT OR IGNORE INTO shops (name, phone, address, area) VALUES (?, ?, ?, ?)",
-                        [(s["name"], s.get("phone", ""), s.get("address", ""), s.get("area", "")) for s in shops],
-                    )
-
-                if orders:
-                    self.cursor.execute("DELETE FROM orders")
-                    self.cursor.executemany(
-                        "INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        [
-                            (
-                                o["shop_name"],
-                                o.get("shop_phone", ""),
-                                o.get("shop_address", ""),
-                                o["product_name"],
-                                o["quantity"],
-                                o["total_price"],
-                                o["order_date"],
-                                o.get("discount", 0.0),
-                            )
-                            for o in orders
-                        ],
-                    )
-                if notes:
-                    self.cursor.execute("DELETE FROM daily_notes")
-                    self.cursor.executemany(
-                        "INSERT INTO daily_notes (title, content, note_date) VALUES (?, ?, ?)",
-                        [(n["title"], n["content"], n["note_date"]) for n in notes],
-                    )
-
-                if dues:
-                    self.cursor.execute("DELETE FROM due_ledger")
-                    self.cursor.executemany(
-                        "INSERT INTO due_ledger (shop_name, shop_phone, entry_type, amount, note, entry_date) VALUES (?, ?, ?, ?, ?, ?)",
-                        [
-                            (
-                                d["shop_name"],
-                                d.get("shop_phone", ""),
-                                d["entry_type"],
-                                d["amount"],
-                                d.get("note", ""),
-                                d["entry_date"],
-                            )
-                            for d in dues
-                        ],
-                    )
-
-                self.conn.commit()
-                self.show_home_screen()
-                self.show_snack("All data restored safely!")
-            except Exception as ex:
-                self.show_info_dialog("Restore Error", f"Failed to restore: {ex}")
-
-        self.show_confirm_dialog(
-            "Confirm Restore",
-            f"Backup Date: {b_time}\n"
-            f"• Orders: {len(orders)}\n"
-            f"• Shops: {len(shops)}\n"
-            f"• Products: {len(prods)}\n"
-            f"• Due Entries: {len(dues)}\n"
-            f"• Notes: {len(notes)}\n\n"
-            "Restore this backup now?",
-            apply_restore,
-        )
     def open_settings_dialog(self, e=None):
         self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
         row = self.cursor.fetchone()
@@ -1003,14 +803,6 @@ class SalesmanOrderAppPro:
             self.page.update()
             self.show_snack("Username & Password updated!")
 
-        def handle_backup(ev):
-            dlg.open = False
-            self.backup_data_safe()
-
-        def handle_restore(ev):
-            dlg.open = False
-            self.restore_data_safe()
-
         def do_logout(ev):
             dlg.open = False
             self.show_login_screen()
@@ -1071,13 +863,6 @@ class SalesmanOrderAppPro:
                     login_switch_box,
                     ft.Row(spacing=6, controls=[target_tf, compact_btn("Set", self.theme["PRIMARY"], save_target, exp=False)]),
                     ft.Row(spacing=6, controls=[order_target_tf, compact_btn("Set", self.theme["SECONDARY"], save_order_target, exp=False)]),
-                    ft.Row(
-                        spacing=6,
-                        controls=[
-                            compact_btn("Backup", self.theme["SECONDARY"], handle_backup),
-                            compact_btn("Restore", self.theme["WARNING"], handle_restore),
-                        ],
-                    ),
                     ft.Divider(height=4, color=self.theme["BORDER_COLOR"]),
                     ft.Text("Change Login Credentials:", size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
                     old_pass_tf,
@@ -1376,13 +1161,6 @@ class SalesmanOrderAppPro:
                     ft.Row(
                         spacing=8,
                         controls=[
-                            card_action_btn("Godown", ft.Icons.INVENTORY_2_ROUNDED, "#0D9488", lambda e: self.show_summary_screen()),
-                            card_action_btn("Daily Note", ft.Icons.NOTE_ADD_ROUNDED, "#D97706", lambda e: self.show_daily_notes_screen()),
-                        ],
-                    ),
-                    ft.Row(
-                        spacing=8,
-                        controls=[
                             card_action_btn("Monthly Report", ft.Icons.BAR_CHART_ROUNDED, "#7C3AED", lambda e: self.show_monthly_report_screen()),
                             card_action_btn("Due Khata", ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, self.theme["DANGER"], lambda e: self.show_due_khata_screen()),
                         ],
@@ -1653,11 +1431,39 @@ class SalesmanOrderAppPro:
 
         self.page.update()
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone=""):
-        self.cursor.execute("SELECT name, phone FROM shops ORDER BY name")
-        saved_shops = self.cursor.fetchall()
-        shop_phone_map = {r[0]: (r[1] or "") for r in saved_shops}
+        self.cursor.execute("SELECT DISTINCT shop_name, COALESCE(shop_phone, '') FROM due_ledger ORDER BY shop_name")
+        due_shops = self.cursor.fetchall()
+        due_phone_map = {r[0]: r[1] for r in due_shops}
 
         entry_type = [default_type]
+        suggest_col = ft.Column(spacing=3)
+
+        def on_due_shop_change(ev):
+            typed = (ev.control.value or "").strip().lower()
+            suggest_col.controls.clear()
+            if typed:
+                matches = [r for r in due_shops if typed in r[0].lower()][:4]
+                for m_name, m_phone in matches:
+                    suggest_col.controls.append(
+                        ft.Container(
+                            padding=6,
+                            bgcolor=self.theme["STRIP_BG"],
+                            border_radius=4,
+                            on_click=lambda e, n=m_name: fill_due_shop(n),
+                            content=ft.Text(
+                                f"→ {m_name}" + (f" ({m_phone})" if m_phone else ""),
+                                size=11,
+                                weight=ft.FontWeight.BOLD,
+                                color="white" if self.is_dark_mode else self.theme["PRIMARY"],
+                            ),
+                        )
+                    )
+            self.page.update()
+
+        def fill_due_shop(name_val):
+            shop_tf.value = name_val
+            suggest_col.controls.clear()
+            self.page.update()
 
         shop_tf = ft.TextField(
             label="Shop Name *",
@@ -1665,6 +1471,7 @@ class SalesmanOrderAppPro:
             text_size=13,
             height=38,
             content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
+            on_change=on_due_shop_change,
         )
         amt_tf = ft.TextField(
             label="Amount (৳) *",
@@ -1679,18 +1486,6 @@ class SalesmanOrderAppPro:
             height=38,
             content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
-
-        quick_shops_row = ft.Row(spacing=5, scroll=ft.ScrollMode.AUTO)
-        for sname, sphone in saved_shops[:12]:
-            quick_shops_row.controls.append(
-                ft.Container(
-                    padding=ft.padding.symmetric(horizontal=8, vertical=4),
-                    border_radius=12,
-                    bgcolor=self.theme["BTN_NEUTRAL"],
-                    on_click=lambda e, n=sname: setattr(shop_tf, "value", n) or self.page.update(),
-                    content=ft.Text(sname, size=11, color=self.theme["TEXT_DARK"]),
-                )
-            )
 
         btn_due = ft.Container(
             expand=True,
@@ -1735,7 +1530,7 @@ class SalesmanOrderAppPro:
                 self.show_snack("সঠিক টাকার পরিমাণ লিখুন!", is_error=True)
                 return
 
-            ph = preset_phone or shop_phone_map.get(s_val, "")
+            ph = preset_phone or due_phone_map.get(s_val, "")
             stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
             self.cursor.execute(
                 "INSERT INTO due_ledger (shop_name, shop_phone, entry_type, amount, note, entry_date) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1762,7 +1557,7 @@ class SalesmanOrderAppPro:
                 controls=[
                     ft.Row(spacing=6, controls=[btn_due, btn_pay]),
                     shop_tf,
-                    quick_shops_row if saved_shops else ft.Container(),
+                    suggest_col,
                     amt_tf,
                     note_tf,
                 ],
@@ -1942,12 +1737,13 @@ class SalesmanOrderAppPro:
         total_market_due = sum(max(0.0, (r[2] or 0.0) - (r[3] or 0.0)) for r in shop_rows)
         active_due_shops = sum(1 for r in shop_rows if ((r[2] or 0.0) - (r[3] or 0.0)) > 0)
 
-        add_due_btn = ft.Container(
+        add_due_btn = ft.IconButton(
+            icon=ft.Icons.MENU_BOOK_ROUNDED,
+            icon_color="white",
             bgcolor=self.theme["DANGER"],
-            border_radius=8,
-            padding=ft.padding.symmetric(horizontal=10, vertical=7),
+            icon_size=20,
+            tooltip="বাকি / জমা এন্ট্রি",
             on_click=lambda e: self.open_due_entry_dialog("DUE"),
-            content=ft.Text("+ বাকি / জমা", color="white", size=12, weight=ft.FontWeight.BOLD),
         )
 
         top_nav = ft.Container(
@@ -1964,6 +1760,7 @@ class SalesmanOrderAppPro:
                         weight=ft.FontWeight.BOLD,
                         color=self.theme["TEXT_DARK"],
                         expand=True,
+                        text_align=ft.TextAlign.CENTER,
                     ),
                     add_due_btn,
                 ],
@@ -1998,7 +1795,7 @@ class SalesmanOrderAppPro:
                 self._empty_state_card(
                     ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED,
                     "বাকি খাতায় কোনো হিসাব নেই",
-                    "উপরের '+ বাকি / জমা' বাটনে চেপে দোকানের বাকি বা জমা এন্ট্রি দিন।",
+                    "উপরের লাল খাতা আইকন বাটনে চেপে দোকানের বাকি বা জমা এন্ট্রি দিন।",
                 )
             )
             self.page.update()
@@ -2054,248 +1851,6 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
-    def open_view_note_dialog(self, nid, title, content, ndate):
-        def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
-
-        def go_edit(ev):
-            dlg.open = False
-            self.open_edit_note_dialog(nid, title, content)
-
-        dlg = ft.AlertDialog(
-            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
-            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-            title=ft.Column(
-                spacing=2,
-                tight=True,
-                controls=[
-                    ft.Text(title, size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                    ft.Text(ndate, size=11, color=self.theme["TEXT_MUTED"]),
-                ],
-            ),
-            content=ft.Container(
-                width=290,
-                padding=10,
-                bgcolor=self.theme["BG_COLOR"],
-                border_radius=6,
-                content=ft.Column(
-                    tight=True,
-                    scroll=ft.ScrollMode.AUTO,
-                    controls=[
-                        ft.Text(content, size=13, color=self.theme["TEXT_DARK"], selectable=True),
-                    ],
-                ),
-            ),
-            actions=[
-                ft.ElevatedButton("Edit", bgcolor=self.theme["SECONDARY"], color="white", on_click=go_edit),
-                ft.ElevatedButton("Close", bgcolor=self.theme["PRIMARY"], color="white", on_click=close_dlg),
-            ],
-        )
-        self._open_overlay(dlg)
-
-    def open_edit_note_dialog(self, nid, cur_title, cur_content):
-        e_title = ft.TextField(label="নোটের শিরোনাম", value=cur_title, text_size=14)
-        e_content = ft.TextField(
-            label="বিস্তারিত নোট",
-            value=cur_content,
-            multiline=True,
-            min_lines=4,
-            max_lines=8,
-            text_size=13,
-        )
-
-        def save_changes(ev):
-            n_title = e_title.value.strip()
-            n_content = e_content.value.strip()
-            if not n_title or not n_content:
-                self.show_snack("শিরোনাম ও নোট উভয়ই লিখুন!", is_error=True)
-                return
-            self.cursor.execute(
-                "UPDATE daily_notes SET title=?, content=? WHERE id=?",
-                (n_title, n_content, nid),
-            )
-            self.conn.commit()
-            dlg.open = False
-            self.show_daily_notes_screen()
-            self.show_snack("নোট আপডেট হয়েছে!")
-
-        def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
-
-        dlg = ft.AlertDialog(
-            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
-            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-            title=ft.Text("নোট এডিট করুন", weight=ft.FontWeight.BOLD),
-            content=ft.Column(
-                tight=True,
-                width=290,
-                spacing=10,
-                controls=[e_title, e_content],
-            ),
-            actions=[
-                ft.TextButton("বাতিল", on_click=close_dlg),
-                ft.ElevatedButton("আপডেট", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes),
-            ],
-        )
-        self._open_overlay(dlg)
-    def show_daily_notes_screen(self, e=None):
-        self.clear_body()
-
-        top_nav = ft.Container(
-            padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
-            content=ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                controls=[
-                    self._back_btn(self.show_home_screen),
-                    ft.Text("Daily Note", size=17, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                ],
-            ),
-        )
-
-        n_title = ft.TextField(
-            label="শিরোনাম (যেমন: আজকের বাজার)",
-            bgcolor=self.theme["ENTRY_BG"],
-            border_color=self.theme["BORDER_COLOR"],
-            text_size=13,
-        )
-        n_content = ft.TextField(
-            label="প্রয়োজনীয় নোট লিখুন...",
-            bgcolor=self.theme["ENTRY_BG"],
-            border_color=self.theme["BORDER_COLOR"],
-            multiline=True,
-            min_lines=3,
-            max_lines=6,
-            text_size=13,
-        )
-
-        def save_note(ev):
-            title_val = n_title.value.strip()
-            content_val = n_content.value.strip()
-            if not title_val and not content_val:
-                self.show_snack("দয়া করে নোট লিখুন!", is_error=True)
-                return
-            if not title_val:
-                title_val = "Daily Note"
-            stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
-            self.cursor.execute(
-                "INSERT INTO daily_notes (title, content, note_date) VALUES (?, ?, ?)",
-                (title_val, content_val, stamp),
-            )
-            self.conn.commit()
-            self.show_daily_notes_screen()
-            self.show_snack("নোট সেভ হয়েছে!")
-
-        form_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15, vertical=4),
-            padding=12,
-            bgcolor=self.theme["CARD_BG"],
-            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-            border_radius=8,
-            content=ft.Column(
-                spacing=8,
-                controls=[
-                    n_title,
-                    n_content,
-                    ft.ElevatedButton(
-                        "Save Note",
-                        bgcolor=self.theme["ACCENT"],
-                        color="white",
-                        width=400,
-                        on_click=save_note,
-                    ),
-                ],
-            ),
-        )
-
-        self.cursor.execute("SELECT id, title, content, note_date FROM daily_notes ORDER BY id DESC")
-        saved_notes = self.cursor.fetchall()
-
-        list_hdr = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15, vertical=6),
-            content=ft.Row(
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                controls=[
-                    ft.Text("Saved Notes (Tap title to open)", size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                    ft.Text(f"{len(saved_notes)} Notes", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
-                ],
-            ),
-        )
-
-        self.frozen_top.controls.extend([top_nav, form_card, list_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
-        if not saved_notes:
-            self.body_area.controls.append(
-                self._empty_state_card(
-                    ft.Icons.NOTE_ADD_ROUNDED,
-                    "এখনো কোনো নোট সেভ করা হয়নি",
-                    "উপরের ঘরে আজকের জরুরি হিসাব, বাকি বা বাজারের নোট লিখে সেভ করুন",
-                )
-            )
-        else:
-            note_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-            for nid, title, content, ndate in saved_notes:
-                card = ft.Container(
-                    margin=ft.margin.symmetric(horizontal=15, vertical=3),
-                    padding=ft.padding.symmetric(horizontal=12, vertical=8),
-                    bgcolor=self.theme["CARD_BG"],
-                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                    border_radius=8,
-                    content=ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Container(
-                                expand=True,
-                                on_click=lambda e, i=nid, t=title, c=content, d=ndate: self.open_view_note_dialog(i, t, c, d),
-                                content=ft.Column(
-                                    spacing=2,
-                                    controls=[
-                                        ft.Text(title, size=14, weight=ft.FontWeight.BOLD, color=note_title_fg),
-                                        ft.Text(ndate, size=10, color=self.theme["TEXT_MUTED"]),
-                                    ],
-                                ),
-                            ),
-                            ft.Row(
-                                spacing=4,
-                                controls=[
-                                    ft.IconButton(
-                                        icon=ft.Icons.EDIT,
-                                        icon_color="white",
-                                        bgcolor=self.theme["SECONDARY"],
-                                        icon_size=15,
-                                        width=30,
-                                        height=30,
-                                        on_click=lambda e, i=nid, t=title, c=content: self.open_edit_note_dialog(i, t, c),
-                                    ),
-                                    ft.IconButton(
-                                        icon=ft.Icons.DELETE,
-                                        icon_color="white",
-                                        bgcolor=self.theme["DANGER"],
-                                        icon_size=15,
-                                        width=30,
-                                        height=30,
-                                        on_click=lambda e, i=nid: self.delete_daily_note(i),
-                                    ),
-                                ],
-                            ),
-                        ],
-                    ),
-                )
-                self.body_area.controls.append(card)
-
-        self.page.update()
-
-    def delete_daily_note(self, nid):
-        def do_del():
-            self.cursor.execute("DELETE FROM daily_notes WHERE id=?", (nid,))
-            self.conn.commit()
-            self.show_daily_notes_screen()
-            self.show_snack("নোট মুছে ফেলা হয়েছে!")
-
-        self.show_confirm_dialog("নোট ডিলিট", "আপনি কি এই নোটটি মুছে ফেলতে চান?", do_del)
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="Shop Name *", value=cur_name, text_size=14)
         e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
@@ -2780,7 +2335,7 @@ class SalesmanOrderAppPro:
                                 spacing=8,
                                 controls=[
                                     self._shop_avatar(sname, size=28),
-                                    ft.Text(f"{sname} {tag}({saddr or 'No Addr'})", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                                    ft.Text(f"{sname} {tag}({saddr or 'No Address'})", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
                                 ],
                             ),
                         )
@@ -2865,7 +2420,7 @@ class SalesmanOrderAppPro:
                             border_radius=4,
                             on_click=lambda e, n=m_name, p=m_phone or "", a=m_addr or "": fill_suggestion(n, p, a),
                             content=ft.Text(
-                                f"→ {m_name} ({m_addr or 'No Addr'})",
+                                f"→ {m_name} ({m_addr or 'No Address'})",
                                 size=11,
                                 weight=ft.FontWeight.BOLD,
                                 color="white" if self.is_dark_mode else self.theme["PRIMARY"],
@@ -3097,12 +2652,13 @@ class SalesmanOrderAppPro:
 
         disc_tf = ft.TextField(
             label="Disc (৳)",
+            label_style=ft.TextStyle(size=9),
             value=f"{self.order_discount:g}" if self.order_discount > 0 else "",
-            width=76,
-            height=36,
-            text_size=12,
+            width=62,
+            height=31,
+            text_size=10.5,
             keyboard_type=ft.KeyboardType.NUMBER,
-            content_padding=ft.padding.symmetric(horizontal=6, vertical=2),
+            content_padding=ft.padding.symmetric(horizontal=5, vertical=2),
             bgcolor=self.theme["ENTRY_BG"],
             border_color=self.theme["BORDER_COLOR"],
             on_change=on_discount_change,
@@ -3393,7 +2949,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card_box)
 
         self.page.update()
-
     def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
@@ -3469,7 +3024,7 @@ class SalesmanOrderAppPro:
                 f"ORDER MEMO - {target_date}",
                 f"Shop: {sname}",
                 f"Phone: {s_phone}",
-                f"Addr: {s_addr}",
+                f"Address: {s_addr}",
                 "--------------------------------",
             ]
             for pname, qty, tprice, _, _, _ in items:
@@ -3484,7 +3039,6 @@ class SalesmanOrderAppPro:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
-
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.orders_filter_date = selected_date
@@ -3589,7 +3143,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -3632,7 +3185,7 @@ class SalesmanOrderAppPro:
                 f"ORDER MEMO - {target_date}",
                 f"Shop: {shop_name}",
                 f"Phone: {shop_phone}",
-                f"Addr: {shop_addr}",
+                f"Address: {shop_addr}",
                 "--------------------------------",
             ]
             for pname, qty, tprice, _ in cur_items:
@@ -3676,7 +3229,7 @@ class SalesmanOrderAppPro:
                                 expand=True,
                                 controls=[
                                     ft.Text(shop_name, size=14, weight=ft.FontWeight.BOLD, color=shop_hdr_fg),
-                                    ft.Text(f"Addr: {shop_addr}", size=11, color=self.theme["TEXT_MUTED"]),
+                                    ft.Text(f"Address: {shop_addr}", size=11, color=self.theme["TEXT_MUTED"]),
                                 ],
                             ),
                             ft.Row(
@@ -3733,16 +3286,26 @@ class SalesmanOrderAppPro:
                 border_radius=6,
             )
 
-            def make_adj(item_id, u_price, q_ctrl, p_ctrl, r_ctrl):
+            def make_memo_row_handlers(item_id, u_price, q_ctrl, p_ctrl, r_ctrl):
+                sel_state = {"marked": False}
+
+                def toggle_mark(e):
+                    sel_state["marked"] = not sel_state["marked"]
+                    m = sel_state["marked"]
+                    r_ctrl.bgcolor = self.theme["HIGHLIGHT_BG"] if m else self.theme["CARD_BG"]
+                    r_ctrl.border = ft.border.all(1.8 if m else 1, self.theme["ACCENT"] if m else self.theme["BORDER_COLOR"])
+                    r_ctrl.update()
+
                 def on_m(e):
                     self.adjust_saved_item_qty(item_id, -1, u_price, q_ctrl, p_ctrl, r_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt)
 
                 def on_p(e):
                     self.adjust_saved_item_qty(item_id, 1, u_price, q_ctrl, p_ctrl, r_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt)
 
-                return on_m, on_p
+                return toggle_mark, on_m, on_p
 
-            m_fn, p_fn = make_adj(oid, unit_price, qty_txt, price_txt, row)
+            t_fn, m_fn, p_fn = make_memo_row_handlers(oid, unit_price, qty_txt, price_txt, row)
+            row.on_click = t_fn
 
             row.content = ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -3768,7 +3331,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -3813,7 +3375,6 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
-
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.summary_filter_date = selected_date
@@ -3951,7 +3512,6 @@ class SalesmanOrderAppPro:
         )
 
         self.frozen_top.controls.extend([tot_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         for pname, qty, tprice in rows:
             q_val = qty or 0
             p_val = tprice or 0.0
@@ -3969,6 +3529,20 @@ class SalesmanOrderAppPro:
                     ],
                 ),
             )
+
+            def make_godown_toggle(c_ctrl):
+                state = {"marked": False}
+
+                def toggle_card(e):
+                    state["marked"] = not state["marked"]
+                    m = state["marked"]
+                    c_ctrl.bgcolor = self.theme["HIGHLIGHT_BG"] if m else self.theme["CARD_BG"]
+                    c_ctrl.border = ft.border.all(1.8 if m else 1, self.theme["ACCENT"] if m else self.theme["BORDER_COLOR"])
+                    c_ctrl.update()
+
+                return toggle_card
+
+            card.on_click = make_godown_toggle(card)
             self.body_area.controls.append(card)
 
         self.page.update()
