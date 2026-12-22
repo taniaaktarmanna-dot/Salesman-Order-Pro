@@ -2738,9 +2738,16 @@ class SalesmanOrderAppPro:
         fit_cover = ft.BoxFit.COVER if hasattr(ft, "BoxFit") else "cover"
         for c_name in categories:
             b64_data = self._get_category_image_b64(c_name)
+            img_bytes = None
+            if b64_data:
+                try:
+                    img_bytes = base64.b64decode(b64_data)
+                except Exception:
+                    img_bytes = None
+
             thumb = (
-                ft.Image(src_base64=b64_data, width=38, height=38, fit=fit_cover, border_radius=6)
-                if b64_data
+                ft.Image(src=img_bytes, width=38, height=38, fit=fit_cover, border_radius=6)
+                if img_bytes
                 else ft.Container(
                     width=38,
                     height=38,
@@ -2759,7 +2766,7 @@ class SalesmanOrderAppPro:
                     content=ft.Text("Set", color="white", size=11, weight=ft.FontWeight.BOLD),
                 )
             ]
-            if b64_data:
+            if img_bytes:
                 row_btns.append(
                     ft.IconButton(
                         icon=ft.Icons.DELETE,
@@ -3481,15 +3488,21 @@ class SalesmanOrderAppPro:
                 is_cat_sel = sel_pcs > 0
                 item_cnt = cat_total_items.get(c_name, 0)
                 cat_b64 = self._get_category_image_b64(c_name)
-
+                cat_bytes = None
                 if cat_b64:
+                    try:
+                        cat_bytes = base64.b64decode(cat_b64)
+                    except Exception:
+                        cat_bytes = None
+
+                if cat_bytes:
                     media_box = ft.Container(
                         width=76,
                         height=76,
                         border_radius=10,
                         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                         border=ft.border.all(1.5 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
-                        content=ft.Image(src_base64=cat_b64, width=76, height=76, fit=fit_cover),
+                        content=ft.Image(src=cat_bytes, width=76, height=76, fit=fit_cover),
                     )
                 else:
                     media_box = ft.Container(
@@ -3788,6 +3801,7 @@ class SalesmanOrderAppPro:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
+
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.orders_filter_date = selected_date
@@ -4070,6 +4084,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
+
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
