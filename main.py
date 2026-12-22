@@ -1,6 +1,8 @@
 import flet as ft
 import sqlite3
 import os
+import csv
+import shutil
 import calendar
 import traceback
 from datetime import datetime, timedelta
@@ -27,6 +29,40 @@ if not hasattr(ft, "ElevatedButton"):
                 kwargs["content"] = ft.Text(text) if _BaseBtn is ft.Container else text
             super().__init__(**kwargs)
     ft.ElevatedButton = _ElevatedButtonCompat
+LIGHT_THEME = {
+    "BG_COLOR": "#F4F6F9",
+    "CARD_BG": "#FFFFFF",
+    "PRIMARY": "#1E3A8A",
+    "SECONDARY": "#2563EB",
+    "TOP_BAR_BG": "#2563EB",
+    "ACCENT": "#10B981",
+    "DANGER": "#EF4444",
+    "WARNING": "#F59E0B",
+    "TEXT_DARK": "#1F2937",
+    "TEXT_MUTED": "#6B7280",
+    "BORDER_COLOR": "#E5E7EB",
+    "BTN_NEUTRAL": "#E2E8F0",
+    "STRIP_BG": "#EFF6FF",
+    "ENTRY_BG": "#FFFFFF",
+    "HIGHLIGHT_BG": "#ECFDF5",
+}
+DARK_THEME = {
+    "BG_COLOR": "#0F172A",
+    "CARD_BG": "#1E293B",
+    "PRIMARY": "#1D4ED8",
+    "SECONDARY": "#3B82F6",
+    "TOP_BAR_BG": "#1E40AF",
+    "ACCENT": "#10B981",
+    "DANGER": "#EF4444",
+    "WARNING": "#F59E0B",
+    "TEXT_DARK": "#F1F5F9",
+    "TEXT_MUTED": "#94A3B8",
+    "BORDER_COLOR": "#334155",
+    "BTN_NEUTRAL": "#334155",
+    "STRIP_BG": "#1E3A8A",
+    "ENTRY_BG": "#0F172A",
+    "HIGHLIGHT_BG": "#064E3B",
+}
 LIGHT_THEME = {
     "BG_COLOR": "#F4F6F9",
     "CARD_BG": "#FFFFFF",
@@ -132,6 +168,16 @@ class SalesmanOrderAppPro:
             except Exception:
                 pass
         return "easyorder.db"
+
+    def get_backup_dir(self):
+        b_dir = "/storage/emulated/0/Download/EasyOrder_Backup"
+        try:
+            os.makedirs(b_dir, exist_ok=True)
+            return b_dir
+        except Exception:
+            fallback = os.path.join(os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd(), "EasyOrder_Backup")
+            os.makedirs(fallback, exist_ok=True)
+            return fallback
     def get_setting(self, key, default_val):
         try:
             self.cursor.execute("SELECT value FROM app_settings WHERE key=?", (key,))
@@ -323,6 +369,89 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
+    def export_full_offline_backup(self, ev=None):
+        backup_dir = self.get_backup_dir()
+        try:
+            self.conn.commit()
+            db_src = self.get_db_path()
+            if os.path.exists(db_src):
+                shutil.copy2(db_src, os.path.join(backup_dir, "easyorder_backup.db"))
+
+            exports = [
+                (
+                    "All_Shops_Backup.csv",
+                    ["Shop Name", "Phone", "Area", "Address"],
+                    "SELECT name, COALESCE(phone,''), COALESCE(area,''), COALESCE(address,'') FROM shops ORDER BY name",
+                ),
+                (
+                    "All_Products_Backup.csv",
+                    ["Product Name", "Category", "Price"],
+                    "SELECT name, category, price FROM products ORDER BY category, name",
+                ),
+                (
+                    "All_Delivered_Sales_Backup.csv",
+                    ["Date", "Shop Name", "Phone", "Address", "Product", "Qty", "Total Price", "Discount"],
+                    "SELECT order_date, shop_name, COALESCE(shop_phone,''), COALESCE(shop_address,''), product_name, quantity, total_price, COALESCE(discount,0) FROM delivered_orders ORDER BY order_date DESC, shop_name",
+                ),
+                (
+                    "All_Orders_Backup.csv",
+                    ["Date", "Shop Name", "Phone", "Address", "Product", "Qty", "Total Price", "Discount"],
+                    "SELECT order_date, shop_name, COALESCE(shop_phone,''), COALESCE(shop_address,''), product_name, quantity, total_price, COALESCE(discount,0) FROM orders ORDER BY order_date DESC, shop_name",
+                ),
+                (
+                    "All_Due_Khata_Backup.csv",
+                    ["Date", "Shop Name", "Phone", "Type", "Amount", "Note"],
+                    "SELECT entry_date, shop_name, COALESCE(shop_phone,''), entry_type, amount, COALESCE(note,'') FROM due_ledger ORDER BY id DESC",
+                ),
+            ]
+
+            for fname, headers, sql in exports:
+                self.cursor.execute(sql)
+                rows = self.cursor.fetchall()
+                fpath = os.path.join(backup_dir, fname)
+                with open(fpath, "w", newline="", encoding="utf-8-sig") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(headers)
+                    writer.writerows(rows)
+
+            self.show_info_dialog(
+                "Backup Complete ✓",
+                "সব দোকান, পণ্য, সেলস ও বাকি খাতার Excel (CSV) এবং ডাটাবেস ব্যাকআপ সেভ হয়েছে:\n\nDownload/EasyOrder_Backup",
+            )
+        except Exception as ex:
+            self.show_snack(f"Backup failed: {ex}", is_error=True)
+
+    def restore_offline_backup(self, ev=None):
+        backup_file = os.path.join(self.get_backup_dir(), "easyorder_backup.db")
+        if not os.path.exists(backup_file):
+            self.show_snack("No backup found in Download/EasyOrder_Backup!", is_error=True)
+            return
+
+        def do_restore():
+            try:
+                self.conn.commit()
+                self.conn.close()
+                db_dst = self.get_db_path()
+                for suffix in ("-wal", "-shm"):
+                    if os.path.exists(db_dst + suffix):
+                        try:
+                            os.remove(db_dst + suffix)
+                        except Exception:
+                            pass
+                shutil.copy2(backup_file, db_dst)
+                self.init_db()
+                self.show_home_screen()
+                self.show_snack("All data restored successfully!")
+            except Exception as ex:
+                self.init_db()
+                self.show_snack(f"Restore failed: {ex}", is_error=True)
+
+        self.show_confirm_dialog(
+            "Restore Backup",
+            "Download/EasyOrder_Backup থেকে আগের সব ডাটা ফিরিয়ে আনবেন? বর্তমান ডাটা রিপ্লেস হবে।",
+            do_restore,
+            yes_color=self.theme["ACCENT"],
+        )
     def _empty_state_card(self, icon_name, title, subtitle):
         icon_fg = "#60A5FA" if self.is_dark_mode else self.theme["SECONDARY"]
         badge_bg = "#1E293B" if self.is_dark_mode else self.theme["STRIP_BG"]
@@ -792,6 +921,7 @@ class SalesmanOrderAppPro:
             height=36,
             content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
+
         def save_credentials(ev):
             old_p = old_pass_tf.value.strip()
             new_u = new_user_tf.value.strip()
@@ -823,12 +953,12 @@ class SalesmanOrderAppPro:
             return ft.Container(
                 expand=exp,
                 height=33,
-                padding=ft.padding.symmetric(horizontal=12),
+                padding=ft.padding.symmetric(horizontal=10),
                 bgcolor=bg,
                 border_radius=6,
                 alignment=ft.alignment.center,
                 on_click=fn,
-                content=ft.Text(label, color="white", size=12, weight=ft.FontWeight.BOLD),
+                content=ft.Text(label, color="white", size=11.5, weight=ft.FontWeight.BOLD),
             )
 
         login_switch_box = ft.Container(
@@ -857,6 +987,14 @@ class SalesmanOrderAppPro:
             ),
         )
 
+        backup_row = ft.Row(
+            spacing=6,
+            controls=[
+                compact_btn("Export Backup", self.theme["SECONDARY"], self.export_full_offline_backup),
+                compact_btn("Restore Backup", self.theme["WARNING"], self.restore_offline_backup),
+            ],
+        )
+
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=10, bottom=4),
             content_padding=ft.padding.symmetric(horizontal=16, vertical=6),
@@ -869,6 +1007,7 @@ class SalesmanOrderAppPro:
                 scroll=ft.ScrollMode.AUTO,
                 controls=[
                     login_switch_box,
+                    backup_row,
                     ft.Row(spacing=6, controls=[total_target_tf, compact_btn("Set", self.theme["PRIMARY"], save_total_target, exp=False)]),
                     ft.Divider(height=4, color=self.theme["BORDER_COLOR"]),
                     ft.Text("Change Login Credentials:", size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
@@ -1893,6 +2032,7 @@ class SalesmanOrderAppPro:
             )
 
         self.page.update()
+
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="SHOP NAME", value=cur_name, text_size=14)
         e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
@@ -1999,6 +2139,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
         self.cursor.execute("SELECT id, name, phone, address, area FROM shops ORDER BY name")
         all_saved_shops = self.cursor.fetchall()
 
@@ -2128,6 +2269,7 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
+
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -2436,6 +2578,7 @@ class SalesmanOrderAppPro:
 
         if refresh_ui:
             self.show_order_screen()
+
     def show_order_screen(self, e=None):
         self.clear_body()
         self.update_nav_bar("Order")
@@ -2657,6 +2800,7 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, search_box_wrap, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.refresh_order_categories_and_bar()
         self.page.update()
+
     def refresh_order_categories_and_bar(self):
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
@@ -3143,52 +3287,64 @@ class SalesmanOrderAppPro:
         drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         cal_box = ft.Container(
             bgcolor=self.theme["BTN_NEUTRAL"],
-            padding=ft.padding.symmetric(horizontal=7, vertical=6),
+            height=32,
+            padding=ft.padding.symmetric(horizontal=7),
             border_radius=6,
+            alignment=ft.alignment.center,
             on_click=lambda e: self.open_date_picker(target_date, lambda d: self.show_orders_list_screen(d)),
             content=ft.Row(
                 spacing=3,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=13, color=drop_fg),
-                    ft.Text(target_date, size=11, weight=ft.FontWeight.BOLD, color=drop_fg),
+                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=12, color=drop_fg),
+                    ft.Text(target_date, size=10.5, weight=ft.FontWeight.BOLD, color=drop_fg),
                 ],
             ),
         )
 
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
-            padding=ft.padding.symmetric(horizontal=12, vertical=9),
+            padding=ft.padding.symmetric(horizontal=12, vertical=8),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                spacing=4,
                 controls=[
                     ft.Text(
-                        f"Orders ({len(shops)})",
+                        f"Total Orders ({len(shops)})",
                         size=13.5,
                         weight=ft.FontWeight.BOLD,
                         color=self.theme["TEXT_DARK"],
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
                     ),
-                    cal_box,
-                    ft.IconButton(
-                        icon=ft.Icons.LOCAL_SHIPPING_ROUNDED,
-                        icon_color="white",
-                        bgcolor=self.theme["ACCENT"] if is_delivered else self.theme["WARNING"],
-                        icon_size=18,
-                        width=34,
-                        height=34,
-                        tooltip="Confirm Delivery (Send to Monthly Sales)",
-                        on_click=lambda e, d=target_date: self.confirm_day_delivery(d),
-                    ),
-                    ft.IconButton(
-                        icon=ft.Icons.PRINT,
-                        icon_color="white",
-                        bgcolor=self.theme["PRIMARY"],
-                        icon_size=18,
-                        width=34,
-                        height=34,
-                        tooltip="Print All Memos",
-                        on_click=lambda e, d=target_date: self.print_all_memos_for_date(d),
+                    ft.Row(
+                        spacing=5,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            cal_box,
+                            ft.IconButton(
+                                icon=ft.Icons.LOCAL_SHIPPING_ROUNDED,
+                                icon_color="white",
+                                bgcolor=self.theme["ACCENT"] if is_delivered else self.theme["WARNING"],
+                                icon_size=16,
+                                width=32,
+                                height=32,
+                                padding=0,
+                                tooltip="Confirm Delivery (Send to Monthly Sales)",
+                                on_click=lambda e, d=target_date: self.confirm_day_delivery(d),
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.PRINT,
+                                icon_color="white",
+                                bgcolor=self.theme["PRIMARY"],
+                                icon_size=16,
+                                width=32,
+                                height=32,
+                                padding=0,
+                                tooltip="Print All Memos",
+                                on_click=lambda e, d=target_date: self.print_all_memos_for_date(d),
+                            ),
+                        ],
                     ),
                 ],
             ),
@@ -3480,7 +3636,6 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
-
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.summary_filter_date = selected_date
