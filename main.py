@@ -15,13 +15,15 @@ if hasattr(ft, "Border"):
 if hasattr(ft, "BorderRadius"):
     ft.border_radius = ft.BorderRadius
 
-if not hasattr(ft, "ImageFit"):
-    class _ImageFitCompat:
-        COVER = "cover"
-        CONTAIN = "contain"
-        FILL = "fill"
-    ft.ImageFit = _ImageFitCompat
+class _ImageFitCompat:
+    COVER = getattr(ft, "BoxFit", None).COVER if hasattr(ft, "BoxFit") else "cover"
+    CONTAIN = getattr(ft, "BoxFit", None).CONTAIN if hasattr(ft, "BoxFit") else "contain"
+    FILL = getattr(ft, "BoxFit", None).FILL if hasattr(ft, "BoxFit") else "fill"
 
+try:
+    _ = ft.ImageFit
+except AttributeError:
+    ft.ImageFit = _ImageFitCompat
 if hasattr(ft, "Alignment"):
     class _AlignmentCompat(ft.Alignment):
         center = ft.Alignment(0, 0)
@@ -35,6 +37,7 @@ if not hasattr(ft, "ElevatedButton"):
                 kwargs["content"] = ft.Text(text) if _BaseBtn is ft.Container else text
             super().__init__(**kwargs)
     ft.ElevatedButton = _ElevatedButtonCompat
+
 LIGHT_THEME = {
     "BG_COLOR": "#F4F6F9",
     "CARD_BG": "#FFFFFF",
@@ -52,7 +55,6 @@ LIGHT_THEME = {
     "ENTRY_BG": "#FFFFFF",
     "HIGHLIGHT_BG": "#ECFDF5",
 }
-
 DARK_THEME = {
     "BG_COLOR": "#0F172A",
     "CARD_BG": "#1E293B",
@@ -70,6 +72,7 @@ DARK_THEME = {
     "ENTRY_BG": "#0F172A",
     "HIGHLIGHT_BG": "#064E3B",
 }
+
 class SalesmanOrderAppPro:
     def __init__(self, page: ft.Page):
         self.page = page
@@ -965,7 +968,6 @@ class SalesmanOrderAppPro:
             self.page.update()
 
         switch_pill.on_click = on_toggle_login
-
         target_tf = ft.TextField(
             label="Daily Shop Target",
             value=str(self.get_daily_shop_target()),
@@ -1005,6 +1007,7 @@ class SalesmanOrderAppPro:
                 self.show_snack(f"Daily order target set to ৳ {o_val:,.0f}!")
             except Exception:
                 self.show_snack("Enter a valid amount!", is_error=True)
+
         old_pass_tf = ft.TextField(
             label="Old Password *",
             password=True,
@@ -1028,7 +1031,6 @@ class SalesmanOrderAppPro:
             height=36,
             content_padding=ft.padding.symmetric(horizontal=10, vertical=4),
         )
-
         def save_credentials(ev):
             old_p = old_pass_tf.value.strip()
             new_u = new_user_tf.value.strip()
@@ -1084,7 +1086,6 @@ class SalesmanOrderAppPro:
                 on_click=fn,
                 content=ft.Text(label, color="white", size=12, weight=ft.FontWeight.BOLD),
             )
-
         login_switch_box = ft.Container(
             padding=ft.padding.symmetric(horizontal=10, vertical=5),
             bgcolor=self.theme["BG_COLOR"],
@@ -1216,7 +1217,6 @@ class SalesmanOrderAppPro:
 
         self.cursor.execute("SELECT COUNT(*) FROM products")
         total_products = self.cursor.fetchone()[0] or 0
-
         def stat_card(title, val, accent_color, icon_name):
             icon_bg = "#0F172A" if self.is_dark_mode else self.theme["STRIP_BG"]
             return ft.Container(
@@ -1360,7 +1360,6 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
-
         self.cursor.execute(
             "SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1",
             (today,),
@@ -2736,10 +2735,11 @@ class SalesmanOrderAppPro:
             self.open_category_photos_dialog()
 
         cats_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, height=270)
+        fit_cover = ft.BoxFit.COVER if hasattr(ft, "BoxFit") else "cover"
         for c_name in categories:
             b64_data = self._get_category_image_b64(c_name)
             thumb = (
-                ft.Image(src_base64=b64_data, width=38, height=38, fit="cover", border_radius=6)
+                ft.Image(src_base64=b64_data, width=38, height=38, fit=fit_cover, border_radius=6)
                 if b64_data
                 else ft.Container(
                     width=38,
@@ -3472,6 +3472,7 @@ class SalesmanOrderAppPro:
             return
 
         cat_btn_fg = "#60A5FA" if self.is_dark_mode else self.theme["SECONDARY"]
+        fit_cover = ft.BoxFit.COVER if hasattr(ft, "BoxFit") else "cover"
         cat_rows = []
         for i in range(0, len(categories), 2):
             row_btns = []
@@ -3488,7 +3489,7 @@ class SalesmanOrderAppPro:
                         border_radius=10,
                         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                         border=ft.border.all(1.5 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
-                        content=ft.Image(src_base64=cat_b64, width=76, height=76, fit="cover"),
+                        content=ft.Image(src_base64=cat_b64, width=76, height=76, fit=fit_cover),
                     )
                 else:
                     media_box = ft.Container(
@@ -3697,6 +3698,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card_box)
 
         self.page.update()
+
     def save_order(self, e=None):
         shop = self.shop_name.strip()
         phone = self.shop_phone.strip()
@@ -3786,7 +3788,6 @@ class SalesmanOrderAppPro:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
-
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.orders_filter_date = selected_date
@@ -4069,7 +4070,6 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
-
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -4272,6 +4272,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(card)
 
         self.page.update()
+
 def main(page: ft.Page):
     try:
         SalesmanOrderAppPro(page)
