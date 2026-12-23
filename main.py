@@ -2,6 +2,7 @@ import flet as ft
 import sqlite3
 import os
 import csv
+import json
 import shutil
 import calendar
 import traceback
@@ -46,40 +47,7 @@ LIGHT_THEME = {
     "ENTRY_BG": "#FFFFFF",
     "HIGHLIGHT_BG": "#ECFDF5",
 }
-DARK_THEME = {
-    "BG_COLOR": "#0F172A",
-    "CARD_BG": "#1E293B",
-    "PRIMARY": "#1D4ED8",
-    "SECONDARY": "#3B82F6",
-    "TOP_BAR_BG": "#1E40AF",
-    "ACCENT": "#10B981",
-    "DANGER": "#EF4444",
-    "WARNING": "#F59E0B",
-    "TEXT_DARK": "#F1F5F9",
-    "TEXT_MUTED": "#94A3B8",
-    "BORDER_COLOR": "#334155",
-    "BTN_NEUTRAL": "#334155",
-    "STRIP_BG": "#1E3A8A",
-    "ENTRY_BG": "#0F172A",
-    "HIGHLIGHT_BG": "#064E3B",
-}
-LIGHT_THEME = {
-    "BG_COLOR": "#F4F6F9",
-    "CARD_BG": "#FFFFFF",
-    "PRIMARY": "#1E3A8A",
-    "SECONDARY": "#2563EB",
-    "TOP_BAR_BG": "#2563EB",
-    "ACCENT": "#10B981",
-    "DANGER": "#EF4444",
-    "WARNING": "#F59E0B",
-    "TEXT_DARK": "#1F2937",
-    "TEXT_MUTED": "#6B7280",
-    "BORDER_COLOR": "#E5E7EB",
-    "BTN_NEUTRAL": "#E2E8F0",
-    "STRIP_BG": "#EFF6FF",
-    "ENTRY_BG": "#FFFFFF",
-    "HIGHLIGHT_BG": "#ECFDF5",
-}
+
 DARK_THEME = {
     "BG_COLOR": "#0F172A",
     "CARD_BG": "#1E293B",
@@ -175,9 +143,12 @@ class SalesmanOrderAppPro:
             os.makedirs(b_dir, exist_ok=True)
             return b_dir
         except Exception:
-            fallback = os.path.join(os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd(), "EasyOrder_Backup")
-            os.makedirs(fallback, exist_ok=True)
-            return fallback
+            return self.get_private_backup_dir()
+
+    def get_private_backup_dir(self):
+        p_dir = os.path.join(os.getenv("FLET_APP_STORAGE_DATA") or os.getcwd(), "EasyOrder_Backup")
+        os.makedirs(p_dir, exist_ok=True)
+        return p_dir
     def get_setting(self, key, default_val):
         try:
             self.cursor.execute("SELECT value FROM app_settings WHERE key=?", (key,))
@@ -256,7 +227,6 @@ class SalesmanOrderAppPro:
                 "INSERT INTO admin_auth (username, password) VALUES (?, ?)",
                 ("admin", "1234"),
             )
-
         self.cursor.execute("""
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -339,6 +309,7 @@ class SalesmanOrderAppPro:
         self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_products_cat ON products(category)")
         self.cursor.execute("CREATE INDEX IF NOT EXISTS idx_due_shop ON due_ledger(shop_name)")
         self.conn.commit()
+
         self.cursor.execute("SELECT COUNT(*) FROM shops")
         if self.cursor.fetchone()[0] == 0:
             self.cursor.execute("SELECT DISTINCT shop_name, shop_phone, shop_address FROM orders")
@@ -349,7 +320,6 @@ class SalesmanOrderAppPro:
                         (sname.strip(), sphone or "", saddr or "", ""),
                     )
             self.conn.commit()
-
         self.cursor.execute("SELECT COUNT(*) FROM products")
         if self.cursor.fetchone()[0] == 0:
             sample_products = [
@@ -369,13 +339,80 @@ class SalesmanOrderAppPro:
                 sample_products,
             )
             self.conn.commit()
+
+    def _build_json_backup_payload(self):
+        payload = {"app": "EasyOrder", "version": 1, "tables": {}}
+        table_queries = {
+            "shops": "SELECT name, COALESCE(phone,''), COALESCE(address,''), COALESCE(area,'') FROM shops",
+            "products": "SELECT name, price, category FROM products",
+            "orders": "SELECT shop_name, COALESCE(shop_phone,''), COALESCE(shop_address,''), product_name, quantity, total_price, order_date, COALESCE(discount,0) FROM orders",
+            "delivered_orders": "SELECT shop_name, COALESCE(shop_phone,''), COALESCE(shop_address,''), product_name, quantity, total_price, order_date, COALESCE(discount,0) FROM delivered_orders",
+            "due_ledger": "SELECT shop_name, COALESCE(shop_phone,''), entry_type, amount, COALESCE(note,''), entry_date FROM due_ledger",
+            "app_settings": "SELECT key, value FROM app_settings",
+        }
+        for tbl, sql in table_queries.items():
+            self.cursor.execute(sql)
+            payload["tables"][tbl] = [list(r) for r in self.cursor.fetchall()]
+        return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    def _apply_json_restore_payload(self, raw_text):
+        data = json.loads(raw_text.strip())
+        if not isinstance(data, dict) or data.get("app") != "EasyOrder" or "tables" not in data:
+            raise ValueError("Invalid EasyOrder backup data!")
+        tables = data["tables"]
+        self.cursor.execute("DELETE FROM shops")
+        self.cursor.execute("DELETE FROM products")
+        self.cursor.execute("DELETE FROM orders")
+        self.cursor.execute("DELETE FROM delivered_orders")
+        self.cursor.execute("DELETE FROM due_ledger")
+
+        if tables.get("shops"):
+            self.cursor.executemany(
+                "INSERT OR IGNORE INTO shops (name, phone, address, area) VALUES (?, ?, ?, ?)",
+                tables["shops"],
+            )
+        if tables.get("products"):
+            self.cursor.executemany(
+                "INSERT INTO products (name, price, category) VALUES (?, ?, ?)",
+                tables["products"],
+            )
+        if tables.get("orders"):
+            self.cursor.executemany(
+                "INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                tables["orders"],
+            )
+        if tables.get("delivered_orders"):
+            self.cursor.executemany(
+                "INSERT INTO delivered_orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                tables["delivered_orders"],
+            )
+        if tables.get("due_ledger"):
+            self.cursor.executemany(
+                "INSERT INTO due_ledger (shop_name, shop_phone, entry_type, amount, note, entry_date) VALUES (?, ?, ?, ?, ?, ?)",
+                tables["due_ledger"],
+            )
+        for k, v in tables.get("app_settings", []):
+            self.cursor.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)", (k, str(v)))
+        self.conn.commit()
     def export_full_offline_backup(self, ev=None):
         backup_dir = self.get_backup_dir()
+        private_dir = self.get_private_backup_dir()
         try:
             self.conn.commit()
+            json_blob = self._build_json_backup_payload()
+            for target_dir in {backup_dir, private_dir}:
+                try:
+                    with open(os.path.join(target_dir, "EasyOrder_Full_Restore.txt"), "w", encoding="utf-8") as jf:
+                        jf.write(json_blob)
+                except Exception:
+                    pass
+
             db_src = self.get_db_path()
             if os.path.exists(db_src):
-                shutil.copy2(db_src, os.path.join(backup_dir, "easyorder_backup.db"))
+                for target_dir in {backup_dir, private_dir}:
+                    try:
+                        shutil.copy2(db_src, os.path.join(target_dir, "easyorder_backup.db"))
+                    except Exception:
+                        pass
 
             exports = [
                 (
@@ -404,51 +441,193 @@ class SalesmanOrderAppPro:
                     "SELECT entry_date, shop_name, COALESCE(shop_phone,''), entry_type, amount, COALESCE(note,'') FROM due_ledger ORDER BY id DESC",
                 ),
             ]
-
             for fname, headers, sql in exports:
                 self.cursor.execute(sql)
                 rows = self.cursor.fetchall()
-                fpath = os.path.join(backup_dir, fname)
-                with open(fpath, "w", newline="", encoding="utf-8-sig") as f:
-                    writer = csv.writer(f)
-                    writer.writerow(headers)
-                    writer.writerows(rows)
+                for target_dir in {backup_dir, private_dir}:
+                    try:
+                        fpath = os.path.join(target_dir, fname)
+                        with open(fpath, "w", newline="", encoding="utf-8-sig") as f:
+                            writer = csv.writer(f)
+                            writer.writerow(headers)
+                            writer.writerows(rows)
+                    except Exception:
+                        pass
 
             self.show_info_dialog(
                 "Backup Complete ✓",
-                "সব দোকান, পণ্য, সেলস ও বাকি খাতার Excel (CSV) এবং ডাটাবেস ব্যাকআপ সেভ হয়েছে:\n\nDownload/EasyOrder_Backup",
+                "সব দোকান, পণ্য, সেলস ও বাকি খাতার Excel (CSV), ডাটাবেস ও EasyOrder_Full_Restore.txt সেভ হয়েছে:\n\nDownload/EasyOrder_Backup",
             )
         except Exception as ex:
             self.show_snack(f"Backup failed: {ex}", is_error=True)
 
-    def restore_offline_backup(self, ev=None):
-        backup_file = os.path.join(self.get_backup_dir(), "easyorder_backup.db")
-        if not os.path.exists(backup_file):
-            self.show_snack("No backup found in Download/EasyOrder_Backup!", is_error=True)
-            return
+    def _restore_from_csv_folder(self, folder_path):
+        shops_csv = os.path.join(folder_path, "All_Shops_Backup.csv")
+        prods_csv = os.path.join(folder_path, "All_Products_Backup.csv")
+        deliv_csv = os.path.join(folder_path, "All_Delivered_Sales_Backup.csv")
+        orders_csv = os.path.join(folder_path, "All_Orders_Backup.csv")
+        due_csv = os.path.join(folder_path, "All_Due_Khata_Backup.csv")
 
-        def do_restore():
+        found_any = any(os.path.exists(p) for p in (shops_csv, prods_csv, deliv_csv, orders_csv, due_csv))
+        if not found_any:
+            return False
+
+        def read_csv_rows(path):
+            if not os.path.exists(path):
+                return []
+            with open(path, "r", encoding="utf-8-sig") as f:
+                rd = csv.reader(f)
+                next(rd, None)
+                return list(rd)
+        shops_rows = read_csv_rows(shops_csv)
+        prods_rows = read_csv_rows(prods_csv)
+        deliv_rows = read_csv_rows(deliv_csv)
+        orders_rows = read_csv_rows(orders_csv)
+        due_rows = read_csv_rows(due_csv)
+
+        self.cursor.execute("DELETE FROM shops")
+        self.cursor.execute("DELETE FROM products")
+        self.cursor.execute("DELETE FROM orders")
+        self.cursor.execute("DELETE FROM delivered_orders")
+        self.cursor.execute("DELETE FROM due_ledger")
+
+        for r in shops_rows:
+            if len(r) >= 4 and r[0].strip():
+                self.cursor.execute(
+                    "INSERT OR IGNORE INTO shops (name, phone, area, address) VALUES (?, ?, ?, ?)",
+                    (r[0].strip(), r[1], r[2], r[3]),
+                )
+        for r in prods_rows:
+            if len(r) >= 3 and r[0].strip():
+                self.cursor.execute(
+                    "INSERT INTO products (name, category, price) VALUES (?, ?, ?)",
+                    (r[0].strip(), r[1], float(r[2] or 0)),
+                )
+        for r in deliv_rows:
+            if len(r) >= 8:
+                self.cursor.execute(
+                    "INSERT INTO delivered_orders (order_date, shop_name, shop_phone, shop_address, product_name, quantity, total_price, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (r[0], r[1], r[2], r[3], r[4], int(float(r[5] or 0)), float(r[6] or 0), float(r[7] or 0)),
+                )
+        for r in orders_rows:
+            if len(r) >= 8:
+                self.cursor.execute(
+                    "INSERT INTO orders (order_date, shop_name, shop_phone, shop_address, product_name, quantity, total_price, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (r[0], r[1], r[2], r[3], r[4], int(float(r[5] or 0)), float(r[6] or 0), float(r[7] or 0)),
+                )
+        for r in due_rows:
+            if len(r) >= 6:
+                self.cursor.execute(
+                    "INSERT INTO due_ledger (entry_date, shop_name, shop_phone, entry_type, amount, note) VALUES (?, ?, ?, ?, ?, ?)",
+                    (r[0], r[1], r[2], r[3], float(r[4] or 0), r[5]),
+                )
+        self.conn.commit()
+        return True
+    def _open_manual_paste_restore_dialog(self):
+        paste_tf = ft.TextField(
+            hint_text="Download/EasyOrder_Backup/EasyOrder_Full_Restore.txt ফাইলটি খুলে সব লেখা কপি করে এখানে পেস্ট করুন...",
+            multiline=True,
+            min_lines=5,
+            max_lines=8,
+            text_size=11.5,
+        )
+
+        def apply_paste(ev):
+            raw = (paste_tf.value or "").strip()
+            if not raw:
+                self.show_snack("আগে ব্যাকআপ টেক্সট পেস্ট করুন!", is_error=True)
+                return
             try:
-                self.conn.commit()
-                self.conn.close()
-                db_dst = self.get_db_path()
-                for suffix in ("-wal", "-shm"):
-                    if os.path.exists(db_dst + suffix):
-                        try:
-                            os.remove(db_dst + suffix)
-                        except Exception:
-                            pass
-                shutil.copy2(backup_file, db_dst)
-                self.init_db()
+                self._apply_json_restore_payload(raw)
+                dlg.open = False
                 self.show_home_screen()
                 self.show_snack("All data restored successfully!")
             except Exception as ex:
-                self.init_db()
-                self.show_snack(f"Restore failed: {ex}", is_error=True)
+                self.show_snack(f"Invalid backup text: {ex}", is_error=True)
+
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        dlg = ft.AlertDialog(
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
+            title=ft.Text("Manual Backup Restore", size=15, weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                width=290,
+                spacing=6,
+                controls=[
+                    ft.Text(
+                        "Android সিকিউরিটি ব্লক করলে ফাইল ম্যানেজার থেকে EasyOrder_Full_Restore.txt ওপেন করে কপি-পেস্ট করুন:",
+                        size=11,
+                        color=self.theme["TEXT_MUTED"],
+                    ),
+                    paste_tf,
+                ],
+            ),
+            actions=[
+                ft.TextButton("Cancel", on_click=close_dlg),
+                ft.ElevatedButton("Restore Now", bgcolor=self.theme["ACCENT"], color="white", on_click=apply_paste),
+            ],
+        )
+        self._open_overlay(dlg)
+    def restore_offline_backup(self, ev=None):
+        candidate_dirs = [self.get_backup_dir(), self.get_private_backup_dir()]
+
+        def do_restore():
+            restored = False
+            for folder in candidate_dirs:
+                txt_file = os.path.join(folder, "EasyOrder_Full_Restore.txt")
+                try:
+                    if os.path.exists(txt_file):
+                        with open(txt_file, "r", encoding="utf-8") as jf:
+                            self._apply_json_restore_payload(jf.read())
+                        restored = True
+                        break
+                except Exception:
+                    pass
+
+            if not restored:
+                for folder in candidate_dirs:
+                    try:
+                        if self._restore_from_csv_folder(folder):
+                            restored = True
+                            break
+                    except Exception:
+                        pass
+
+            if not restored:
+                for folder in candidate_dirs:
+                    db_file = os.path.join(folder, "easyorder_backup.db")
+                    try:
+                        if os.path.exists(db_file):
+                            self.conn.commit()
+                            self.conn.close()
+                            db_dst = self.get_db_path()
+                            for suffix in ("-wal", "-shm"):
+                                if os.path.exists(db_dst + suffix):
+                                    try:
+                                        os.remove(db_dst + suffix)
+                                    except Exception:
+                                        pass
+                            shutil.copy2(db_file, db_dst)
+                            self.init_db()
+                            restored = True
+                            break
+                    except Exception:
+                        self.init_db()
+
+            if restored:
+                self.show_home_screen()
+                self.show_snack("All data restored successfully!")
+            else:
+                self._open_manual_paste_restore_dialog()
 
         self.show_confirm_dialog(
             "Restore Backup",
-            "Download/EasyOrder_Backup থেকে আগের সব ডাটা ফিরিয়ে আনবেন? বর্তমান ডাটা রিপ্লেস হবে।",
+            "EasyOrder_Backup থেকে আগের সব ডাটা ফিরিয়ে আনবেন? বর্তমান ডাটা রিপ্লেস হবে।",
             do_restore,
             yes_color=self.theme["ACCENT"],
         )
@@ -512,6 +691,7 @@ class SalesmanOrderAppPro:
             self.page.launch_url(f"tel:{clean_p}")
         except Exception:
             self.show_info_dialog("Shop Phone", f"Call Number:\n{clean_p}")
+
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
             dlg.open = False
@@ -544,7 +724,6 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
-
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
         print_dir = "/storage/emulated/0/Download/EasyOrder_Print"
         try:
@@ -560,6 +739,7 @@ class SalesmanOrderAppPro:
             pass
 
         self.show_print_preview_dialog(f"{title} / Share", receipt_text)
+
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -582,7 +762,6 @@ class SalesmanOrderAppPro:
             actions=[ft.TextButton("OK", on_click=close_dlg)],
         )
         self._open_overlay(dlg)
-
     def show_confirm_dialog(self, title, message, on_yes, yes_color=None):
         def handle_yes(e):
             dlg.open = False
@@ -610,6 +789,7 @@ class SalesmanOrderAppPro:
             ],
         )
         self._open_overlay(dlg)
+
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
             dt = datetime.strptime(current_date_str, "%Y-%m-%d")
@@ -619,7 +799,6 @@ class SalesmanOrderAppPro:
         yr_tf = ft.TextField(label="Year", value=str(dt.year), width=85, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
         mo_tf = ft.TextField(label="Month", value=f"{dt.month:02d}", width=70, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
         dy_tf = ft.TextField(label="Day", value=f"{dt.day:02d}", width=70, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
-
         def pick_quick(days_ago):
             chosen = (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
             dlg.open = False
@@ -775,6 +954,7 @@ class SalesmanOrderAppPro:
             border_color=self.theme["BORDER_COLOR"],
             text_size=14,
         )
+
         def do_login(ev):
             u_val = u_tf.value.strip()
             p_val = p_tf.value.strip()
@@ -864,6 +1044,7 @@ class SalesmanOrderAppPro:
             weight=ft.FontWeight.BOLD,
             color=self.theme["ACCENT"] if login_state[0] else self.theme["TEXT_MUTED"],
         )
+
         def on_toggle_login(ev):
             login_state[0] = not login_state[0]
             self.set_login_required(login_state[0])
@@ -898,6 +1079,7 @@ class SalesmanOrderAppPro:
                 self.show_snack(f"Total Target's set to ৳ {t_val:,.0f}!")
             except Exception:
                 self.show_snack("Enter a valid amount!", is_error=True)
+
         old_pass_tf = ft.TextField(
             label="Old Password *",
             password=True,
@@ -945,10 +1127,10 @@ class SalesmanOrderAppPro:
             dlg.open = False
             self.page.update()
             self.show_snack("Username & Password updated!")
-
         def close_dlg(ev):
             dlg.open = False
             self.page.update()
+
         def compact_btn(label, bg, fn, exp=True):
             return ft.Container(
                 expand=exp,
@@ -1063,6 +1245,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
         self.cursor.execute(
             """
             SELECT
@@ -1140,6 +1323,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
         rem_target = max(0.0, total_month_target - total_month_sales)
         rem_days = self.get_remaining_working_days()
         todays_target = (rem_target / rem_days) if rem_target > 0 else 0.0
@@ -1148,7 +1332,6 @@ class SalesmanOrderAppPro:
         else:
             today_pct = 1.0 if (total_month_target > 0 and rem_target <= 0) else 0.0
         today_pct_int = int(today_pct * 100)
-
         target_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=1),
             padding=ft.padding.symmetric(horizontal=10, vertical=7),
@@ -1185,6 +1368,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
         month_pct = min(1.0, total_month_sales / total_month_target) if total_month_target > 0 else 0.0
         month_pct_int = int(month_pct * 100)
 
@@ -1230,6 +1414,7 @@ class SalesmanOrderAppPro:
         )
         top_prod = self.cursor.fetchone()
         top_text = f"Top Item Today: {top_prod[0]} ({top_prod[1]} pcs)" if top_prod else "Top Item Today: None"
+
         self.cursor.execute(
             "SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1",
             (today,),
@@ -1263,6 +1448,7 @@ class SalesmanOrderAppPro:
                 ],
             ),
         )
+
         def card_action_btn(text, icon_name, icon_color, on_click):
             return ft.Container(
                 expand=True,
@@ -2269,7 +2455,6 @@ class SalesmanOrderAppPro:
             self.show_manage_shops_screen()
 
         self.show_confirm_dialog("Confirm Delete", "Delete this saved shop?", do_del)
-
     def open_edit_product_dialog(self, pid, cur_name, cur_price, cur_cat):
         e_name = ft.TextField(label="Product Name", value=cur_name, text_size=14)
         e_price = ft.TextField(label="Price (৳)", value=str(cur_price), keyboard_type=ft.KeyboardType.NUMBER, text_size=14)
@@ -2356,6 +2541,7 @@ class SalesmanOrderAppPro:
             self.conn.commit()
             self.show_manage_products_screen()
             self.show_snack("Product added!")
+
         form_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=10,
@@ -2546,6 +2732,7 @@ class SalesmanOrderAppPro:
             self.page.update()
 
         rebuild_area_chips()
+        refresh_shops()
 
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
@@ -2782,7 +2969,7 @@ class SalesmanOrderAppPro:
             self.page.update()
 
         prod_search_tf = ft.TextField(
-            hint_text="Quick Search Product (e.g. Oil, Rice)...",
+            hint_text="Search Products",
             prefix_icon=ft.Icons.SEARCH,
             bgcolor=self.theme["ENTRY_BG"],
             border_color=self.theme["SECONDARY"],
@@ -2800,7 +2987,6 @@ class SalesmanOrderAppPro:
         self.frozen_top.controls.extend([shop_card, search_box_wrap, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         self.refresh_order_categories_and_bar()
         self.page.update()
-
     def refresh_order_categories_and_bar(self):
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
@@ -2836,13 +3022,13 @@ class SalesmanOrderAppPro:
 
         disc_tf = ft.TextField(
             label="Disc (৳)",
-            label_style=ft.TextStyle(size=9),
+            label_style=ft.TextStyle(size=10.5),
             value=f"{self.order_discount:g}" if self.order_discount > 0 else "",
-            width=62,
-            height=31,
-            text_size=10.5,
+            width=84,
+            height=38,
+            text_size=13,
             keyboard_type=ft.KeyboardType.NUMBER,
-            content_padding=ft.padding.symmetric(horizontal=5, vertical=2),
+            content_padding=ft.padding.symmetric(horizontal=8, vertical=4),
             bgcolor=self.theme["ENTRY_BG"],
             border_color=self.theme["BORDER_COLOR"],
             on_change=on_discount_change,
@@ -3284,44 +3470,43 @@ class SalesmanOrderAppPro:
         self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE order_date=?", (target_date,))
         is_delivered = (self.cursor.fetchone()[0] or 0) > 0
 
-        drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-        cal_box = ft.Container(
-            bgcolor=self.theme["BTN_NEUTRAL"],
-            height=32,
-            padding=ft.padding.symmetric(horizontal=7),
-            border_radius=6,
-            alignment=ft.alignment.center,
-            on_click=lambda e: self.open_date_picker(target_date, lambda d: self.show_orders_list_screen(d)),
-            content=ft.Row(
-                spacing=3,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                controls=[
-                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=12, color=drop_fg),
-                    ft.Text(target_date, size=10.5, weight=ft.FontWeight.BOLD, color=drop_fg),
-                ],
-            ),
-        )
-
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
-            padding=ft.padding.symmetric(horizontal=12, vertical=8),
+            padding=ft.padding.symmetric(horizontal=14, vertical=8),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    ft.Text(
-                        f"Total Orders ({len(shops)})",
-                        size=13.5,
-                        weight=ft.FontWeight.BOLD,
-                        color=self.theme["TEXT_DARK"],
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ft.Column(
+                        spacing=1,
+                        expand=True,
+                        controls=[
+                            ft.Text(
+                                f"Total Orders ({len(shops)})",
+                                size=14.5,
+                                weight=ft.FontWeight.BOLD,
+                                color=self.theme["TEXT_DARK"],
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                            ),
+                            ft.Text(f"Date: {target_date}", size=11, color=self.theme["TEXT_MUTED"]),
+                        ],
                     ),
                     ft.Row(
                         spacing=5,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            cal_box,
+                            ft.IconButton(
+                                icon=ft.Icons.CALENDAR_TODAY,
+                                icon_color="white",
+                                bgcolor=self.theme["SECONDARY"],
+                                icon_size=16,
+                                width=32,
+                                height=32,
+                                padding=0,
+                                tooltip=f"Select Date ({target_date})",
+                                on_click=lambda e, d=target_date: self.open_date_picker(d, lambda nd: self.show_orders_list_screen(nd)),
+                            ),
                             ft.IconButton(
                                 icon=ft.Icons.LOCAL_SHIPPING_ROUNDED,
                                 icon_color="white",
@@ -3393,6 +3578,7 @@ class SalesmanOrderAppPro:
             self.body_area.controls.append(row)
 
         self.page.update()
+
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -3636,6 +3822,7 @@ class SalesmanOrderAppPro:
         qty_txt.value = str(new_qty)
         price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
         refresh_grand()
+
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
             self.summary_filter_date = selected_date
@@ -3684,21 +3871,6 @@ class SalesmanOrderAppPro:
                 return
             self.send_to_bluetooth_printer(build_summary_print_text(), title="Print Summary")
 
-        drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-        cal_box = ft.Container(
-            bgcolor=self.theme["BTN_NEUTRAL"],
-            padding=ft.padding.symmetric(horizontal=8, vertical=6),
-            border_radius=6,
-            on_click=lambda e: self.open_date_picker(target_date, lambda d: self.show_summary_screen(d)),
-            content=ft.Row(
-                spacing=4,
-                controls=[
-                    ft.Icon(ft.Icons.CALENDAR_TODAY, size=14, color=drop_fg),
-                    ft.Text(target_date, size=12, weight=ft.FontWeight.BOLD, color=drop_fg),
-                ],
-            ),
-        )
-
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
             padding=ft.padding.symmetric(horizontal=16, vertical=10),
@@ -3706,8 +3878,8 @@ class SalesmanOrderAppPro:
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
-                    ft.Row(
-                        spacing=8,
+                    ft.Column(
+                        spacing=1,
                         expand=True,
                         controls=[
                             ft.Text(
@@ -3716,16 +3888,36 @@ class SalesmanOrderAppPro:
                                 weight=ft.FontWeight.BOLD,
                                 color=self.theme["TEXT_DARK"],
                             ),
-                            cal_box,
+                            ft.Text(f"Date: {target_date}", size=11, color=self.theme["TEXT_MUTED"]),
                         ],
                     ),
-                    ft.IconButton(
-                        icon=ft.Icons.PRINT,
-                        icon_color="white",
-                        bgcolor=self.theme["PRIMARY"],
-                        icon_size=20,
-                        tooltip="Print Summary",
-                        on_click=print_summary,
+                    ft.Row(
+                        spacing=5,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.IconButton(
+                                icon=ft.Icons.CALENDAR_TODAY,
+                                icon_color="white",
+                                bgcolor=self.theme["SECONDARY"],
+                                icon_size=16,
+                                width=32,
+                                height=32,
+                                padding=0,
+                                tooltip=f"Select Date ({target_date})",
+                                on_click=lambda e, d=target_date: self.open_date_picker(d, lambda nd: self.show_summary_screen(nd)),
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.PRINT,
+                                icon_color="white",
+                                bgcolor=self.theme["PRIMARY"],
+                                icon_size=16,
+                                width=32,
+                                height=32,
+                                padding=0,
+                                tooltip="Print Summary",
+                                on_click=print_summary,
+                            ),
+                        ],
                     ),
                 ],
             ),
@@ -3808,6 +4000,7 @@ class SalesmanOrderAppPro:
 
         self.page.update()
 
+
 def main(page: ft.Page):
     try:
         SalesmanOrderAppPro(page)
@@ -3823,6 +4016,7 @@ def main(page: ft.Page):
             )
         )
         page.update()
+
 
 if __name__ == "__main__":
     if hasattr(ft, "app"):
