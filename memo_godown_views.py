@@ -1,0 +1,385 @@
+import flet as ft
+
+class MemoGodownMixin:
+    def confirm_day_delivery(self, target_date):
+        self.cursor.execute(
+            "SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, COALESCE(discount, 0) FROM orders WHERE order_date=?",
+            (target_date,),
+        )
+        rows = self.cursor.fetchall()
+        if not rows:
+            self.show_snack(f"No orders found on {target_date} to deliver!", is_error=True)
+            return
+
+        def do_deliver():
+            self.cursor.execute("DELETE FROM delivered_orders WHERE order_date=?", (target_date,))
+            self.cursor.executemany(
+                """
+                INSERT INTO delivered_orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            self.conn.commit()
+            self.show_orders_list_screen(target_date)
+            self.show_snack(f"Delivery confirmed for {target_date}! Added to Monthly Sales.")
+
+        self.show_confirm_dialog(
+            "Confirm Delivery",
+            f"Confirm delivery of all listed orders on {target_date}? This will update Monthly Report & Total Sales.",
+            do_deliver,
+            yes_color=self.theme["ACCENT"],
+        )
+
+    def delete_shop_memo(self, shop_name, target_date):
+        def do_del():
+            self.cursor.execute("DELETE FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            self.conn.commit()
+            self.show_orders_list_screen(target_date)
+            self.show_snack(f"Memo for {shop_name} deleted!")
+
+        self.show_confirm_dialog(
+            "Delete Memo",
+            f"Delete entire order memo for {shop_name} on {target_date}?",
+            do_del,
+        )
+    def print_all_memos_for_date(self, target_date):
+        self.cursor.execute(
+            "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
+            (target_date,),
+        )
+        shops = [r[0] for r in self.cursor.fetchall()]
+        if not shops:
+            self.show_snack(f"No orders found on {target_date} to print.", is_error=True)
+            return
+
+        all_receipts = []
+        for sname in shops:
+            self.cursor.execute(
+                "SELECT product_name, quantity, total_price, shop_phone, shop_address, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?",
+                (sname, target_date),
+            )
+            items = self.cursor.fetchall()
+            if not items:
+                continue
+            s_phone = items[0][3] or "N/A"
+            s_addr = items[0][4] or "N/A"
+            s_sub = sum(x[2] for x in items)
+            s_disc = max(x[5] for x in items)
+            s_net = max(0.0, s_sub - s_disc)
+
+            block = [
+                "================================",
+                "EasyOrder",
+                f"ORDER MEMO - {target_date}",
+                f"Shop: {sname}",
+                f"Phone: {s_phone}",
+                f"Address: {s_addr}",
+                "--------------------------------",
+            ]
+            for pname, qty, tprice, _, _, _ in items:
+                block.append(f"{pname} x{qty} = Tk.{tprice:,.0f}")
+            block.append("--------------------------------")
+            if s_disc > 0:
+                block.append(f"Sub Total: Tk.{s_sub:,.0f}")
+                block.append(f"Discount: -Tk.{s_disc:,.0f}")
+            block.append(f"NET PAYABLE: Tk.{s_net:,.0f}")
+            block.append("================================")
+            all_receipts.append("\n".join(block))
+
+        final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
+        self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
+    def show_orders_list_screen(self, selected_date=None):
+        if isinstance(selected_date, str):
+            self.orders_filter_date = selected_date
+
+        self.clear_body()
+        self.update_nav_bar("Orders")
+        target_date = self.orders_filter_date
+
+        self.cursor.execute(
+            "SELECT shop_name, SUM(total_price), COUNT(id), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? GROUP BY shop_name ORDER BY id DESC",
+            (target_date,),
+        )
+        shops = self.cursor.fetchall()
+
+        self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE order_date=?", (target_date,))
+        is_delivered = (self.cursor.fetchone()[0] or 0) > 0
+
+        hdr_bar = ft.Container(
+            bgcolor=self.theme["CARD_BG"],
+            padding=ft.padding.symmetric(horizontal=14, vertical=8),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Column(
+                        spacing=1,
+                        expand=True,
+                        controls=[
+                            ft.Text(f"Total Orders ({len(shops)})", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                            ft.Text(f"Date: {target_date}", size=11, color=self.theme["TEXT_MUTED"]),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=5,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.IconButton(icon=ft.Icons.CALENDAR_TODAY, icon_color="white", bgcolor=self.theme["SECONDARY"], icon_size=16, width=32, height=32, padding=0, tooltip=f"Select Date ({target_date})", on_click=lambda e, d=target_date: self.open_date_picker(d, lambda nd: self.show_orders_list_screen(nd))),
+                            ft.IconButton(icon=ft.Icons.LOCAL_SHIPPING_ROUNDED, icon_color="white", bgcolor=self.theme["ACCENT"] if is_delivered else self.theme["WARNING"], icon_size=16, width=32, height=32, padding=0, tooltip="Confirm Delivery (Send to Monthly Sales)", on_click=lambda e, d=target_date: self.confirm_day_delivery(d)),
+                            ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=16, width=32, height=32, padding=0, tooltip="Print All Memos", on_click=lambda e, d=target_date: self.print_all_memos_for_date(d)),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        self.frozen_top.controls.extend([hdr_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
+        if not shops:
+            self.body_area.controls.append(self._empty_state_card(ft.Icons.RECEIPT_LONG_ROUNDED, f"No Orders on {target_date}", "Tap the Order tab below to take a new shop order."))
+            self.page.update()
+            return
+
+        shop_lbl_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
+        for shop_name, total, item_cnt, disc in shops:
+            net_val = max(0.0, (total or 0.0) - (disc or 0.0))
+            disc_note = f" (Disc: ৳{disc:,.0f})" if disc and disc > 0 else ""
+            self.body_area.controls.append(
+                ft.Container(
+                    margin=ft.margin.symmetric(horizontal=16, vertical=3),
+                    padding=ft.padding.symmetric(horizontal=12, vertical=10),
+                    bgcolor=self.theme["CARD_BG"],
+                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                    border_radius=8,
+                    on_click=lambda e, s=shop_name, d=target_date: self.show_shop_order_details(s, d),
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        controls=[
+                            self._shop_avatar(shop_name, size=34),
+                            ft.Column(spacing=1, expand=True, controls=[ft.Text(shop_name, size=14, weight=ft.FontWeight.BOLD, color=shop_lbl_fg), ft.Text(f"{item_cnt} items ordered{disc_note}", size=11, color=self.theme["TEXT_MUTED"])]),
+                            ft.Text(f"৳ {net_val:,.0f}", size=14, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                        ],
+                    ),
+                )
+            )
+        self.page.update()
+    def _open_add_item_to_memo_dialog(self, shop_name, shop_phone, shop_addr, target_date, cur_disc):
+        if not self.cached_products:
+            self.show_info_dialog("No Products", "Add products from Manage Products first!")
+            return
+
+        search_q = [""]
+        list_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=230)
+
+        def add_selected_product(pname, pprice):
+            self.cursor.execute("SELECT id, quantity, total_price FROM orders WHERE shop_name=? AND order_date=? AND product_name=?", (shop_name, target_date, pname))
+            existing = self.cursor.fetchone()
+            if existing:
+                new_q = existing[1] + 1
+                self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE id=?", (new_q, new_q * pprice, existing[0]))
+            else:
+                self.cursor.execute("INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (shop_name, shop_phone, shop_addr, pname, 1, pprice, target_date, cur_disc))
+            self.conn.commit()
+            dlg.open = False
+            self.show_shop_order_details(shop_name, target_date)
+            self.show_snack(f"Added {pname} to memo!")
+
+        def rebuild_list():
+            q = search_q[0].strip().lower()
+            list_col.controls.clear()
+            for _, pname, pprice, pcat, _ in self.cached_products:
+                if q in pname.lower() or q in pcat.lower():
+                    list_col.controls.append(ft.Container(padding=8, bgcolor=self.theme["BG_COLOR"], border_radius=6, on_click=lambda ev, n=pname, pr=pprice: add_selected_product(n, pr), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, expand=True, controls=[ft.Text(pname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{pcat} | ৳{pprice:,.0f}", size=10, color=self.theme["TEXT_MUTED"])]), ft.Icon(ft.Icons.ADD_CIRCLE, color=self.theme["ACCENT"], size=20)])))
+            self.page.update()
+
+        def on_s_change(ev):
+            search_q[0] = ev.control.value
+            rebuild_list()
+
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        rebuild_list()
+        dlg = ft.AlertDialog(title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4), content_padding=ft.padding.symmetric(horizontal=16, vertical=8), actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8), title=ft.Text("Add Item to Memo", size=15, weight=ft.FontWeight.BOLD), content=ft.Column(tight=True, width=285, spacing=6, controls=[ft.TextField(hint_text="Search Products...", text_size=13, on_change=on_s_change), list_col]), actions=[ft.TextButton("Close", on_click=close_dlg)])
+        self._open_overlay(dlg)
+
+    def show_shop_order_details(self, shop_name, order_date=None):
+        self.clear_body()
+        target_date = order_date or self.orders_filter_date
+        self.cursor.execute("SELECT id, product_name, quantity, total_price, shop_phone, shop_address, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+        items = self.cursor.fetchall()
+        if not items:
+            self.show_orders_list_screen(target_date)
+            return
+
+        shop_phone, shop_addr = items[0][4] or "N/A", items[0][5] or "N/A"
+        sub_bill, disc_bill = sum(row[3] for row in items), max(row[6] for row in items)
+        net_bill = max(0.0, sub_bill - disc_bill)
+        memo_total_txt = ft.Text(f"Net: ৳ {net_bill:,.0f}", size=15, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
+        disc_sub_txt = ft.Text(f"Sub: ৳{sub_bill:,.0f} | Disc: ৳{disc_bill:,.0f}" if disc_bill > 0 else f"Phone: {shop_phone}", size=11, color=self.theme["TEXT_DARK"])
+
+        def send_memo_to_due(ev=None):
+            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            r = self.cursor.fetchone()
+            cur_n = max(0.0, (r[0] or 0.0) - (r[1] or 0.0)) if r else net_bill
+            self.open_due_entry_dialog(default_type="DUE", preset_shop=shop_name, preset_phone="" if shop_phone == "N/A" else shop_phone, preset_amount=f"{cur_n:g}", preset_note=f"Order Memo ({target_date})")
+
+        def print_single_memo(e=None):
+            self.cursor.execute("SELECT product_name, quantity, total_price, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            cur_items = self.cursor.fetchall()
+            cur_sub = sum(r[2] for r in cur_items)
+            cur_disc = max(r[3] for r in cur_items) if cur_items else 0.0
+            lines = ["================================", "EasyOrder", f"ORDER MEMO - {target_date}", f"Shop: {shop_name}", f"Phone: {shop_phone}", f"Address: {shop_addr}", "--------------------------------"]
+            for pname, qty, tprice, _ in cur_items:
+                lines.append(f"{pname} x{qty} = Tk.{tprice:,.0f}")
+            lines.append("--------------------------------")
+            if cur_disc > 0:
+                lines.extend([f"Sub Total: Tk.{cur_sub:,.0f}", f"Discount: -Tk.{cur_disc:,.0f}"])
+            lines.extend([f"NET PAYABLE: Tk.{max(0.0, cur_sub - cur_disc):,.0f}", "================================\n\n\n"])
+            self.send_to_bluetooth_printer("\n".join(lines), title="Memo Receipt")
+
+        top_bar = ft.Container(padding=ft.padding.symmetric(horizontal=16, vertical=6), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._back_btn(lambda e: self.show_orders_list_screen(target_date)), ft.Row(spacing=6, controls=[ft.Container(bgcolor=self.theme["ACCENT"], border_radius=6, padding=ft.padding.symmetric(horizontal=9, vertical=6), on_click=lambda e: self._open_add_item_to_memo_dialog(shop_name, shop_phone, shop_addr, target_date, disc_bill), content=ft.Text("+ Add Item", color="white", size=11, weight=ft.FontWeight.BOLD)), ft.Container(bgcolor=self.theme["WARNING"], border_radius=6, padding=ft.padding.symmetric(horizontal=9, vertical=6), on_click=send_memo_to_due, content=ft.Text("Send to Due", color="white", size=11, weight=ft.FontWeight.BOLD))])]))
+        shop_hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
+        info_card = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=4), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1.5, self.theme["SECONDARY"]), border_radius=10, padding=ft.padding.symmetric(horizontal=12, vertical=10), content=ft.Column(spacing=5, controls=[ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._shop_avatar(shop_name, size=34), ft.Column(spacing=1, expand=True, controls=[ft.Text(shop_name, size=14, weight=ft.FontWeight.BOLD, color=shop_hdr_fg), ft.Text(f"Address: {shop_addr} | {target_date}", size=11, color=self.theme["TEXT_MUTED"])]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.CALL, icon_color="white", bgcolor=self.theme["ACCENT"], icon_size=17, width=34, height=34, tooltip="Call Shop", on_click=lambda e: self._call_shop(shop_phone)), ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=17, width=34, height=34, tooltip="Print / Share Memo", on_click=print_single_memo), ft.IconButton(icon=ft.Icons.DELETE, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=17, width=34, height=34, tooltip="Delete Memo", on_click=lambda e, s=shop_name, d=target_date: self.delete_shop_memo(s, d))])]), ft.Text("- - - - - - - - - - - - - - - - - - - - - - - - -", size=10, color=self.theme["TEXT_MUTED"]), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[disc_sub_txt, memo_total_txt])]))
+        self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
+        for oid, pname, qty, tprice, _, _, _ in items:
+            unit_price = (tprice / qty) if qty > 0 else 0
+            qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
+            price_txt = ft.Text(f"৳{unit_price:,.0f} x {qty} = ৳{tprice:,.0f}", size=11, color=self.theme["TEXT_MUTED"])
+            row = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=3), padding=ft.padding.symmetric(horizontal=12, vertical=10), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6)
+
+            def make_memo_row_handlers(item_id, u_price, q_ctrl, p_ctrl, r_ctrl):
+                sel_state = {"marked": False}
+                def toggle_mark(e):
+                    sel_state["marked"] = not sel_state["marked"]
+                    m = sel_state["marked"]
+                    r_ctrl.bgcolor = self.theme["HIGHLIGHT_BG"] if m else self.theme["CARD_BG"]
+                    r_ctrl.border = ft.border.all(1.8 if m else 1, self.theme["ACCENT"] if m else self.theme["BORDER_COLOR"])
+                    r_ctrl.update()
+                return toggle_mark, lambda e: self.adjust_saved_item_qty(item_id, -1, u_price, q_ctrl, p_ctrl, r_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt), lambda e: self.adjust_saved_item_qty(item_id, 1, u_price, q_ctrl, p_ctrl, r_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt)
+
+            t_fn, m_fn, p_fn = make_memo_row_handlers(oid, unit_price, qty_txt, price_txt, row)
+            row.on_click = t_fn
+            row.content = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), price_txt]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=m_fn), qty_txt, ft.IconButton(icon=ft.Icons.ADD, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=p_fn)])])
+            self.body_area.controls.append(row)
+        self.page.update()
+    def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
+        self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
+        res = self.cursor.fetchone()
+        if not res:
+            return
+        new_qty = res[0] + delta
+
+        def refresh_grand():
+            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            g_row = self.cursor.fetchone()
+            if not g_row or g_row[0] is None:
+                self.show_orders_list_screen(target_date)
+            else:
+                new_sub = g_row[0]
+                cur_disc = min(new_sub, g_row[1] or 0.0)
+                memo_total_txt.value = f"Net: ৳ {max(0.0, new_sub - cur_disc):,.0f}"
+                if cur_disc > 0:
+                    disc_sub_txt.value = f"Sub: ৳{new_sub:,.0f} | Disc: ৳{cur_disc:,.0f}"
+                self.page.update()
+
+        if new_qty <= 0:
+            def do_remove():
+                self.cursor.execute("DELETE FROM orders WHERE id=?", (oid,))
+                self.conn.commit()
+                if row_ctrl in self.body_area.controls:
+                    self.body_area.controls.remove(row_ctrl)
+                refresh_grand()
+            self.show_confirm_dialog("Remove Item", "Remove this item from order?", do_remove)
+            return
+
+        new_total = new_qty * unit_price
+        self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE id=?", (new_qty, new_total, oid))
+        self.conn.commit()
+        qty_txt.value = str(new_qty)
+        price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
+        refresh_grand()
+
+    def show_summary_screen(self, selected_date=None):
+        if isinstance(selected_date, str):
+            self.summary_filter_date = selected_date
+
+        self.clear_body()
+        self.update_nav_bar("Godown")
+        target_date = self.summary_filter_date
+
+        self.cursor.execute("SELECT product_name, SUM(quantity), SUM(total_price) FROM orders WHERE TRIM(order_date)=? GROUP BY product_name ORDER BY product_name", (target_date.strip(),))
+        rows = self.cursor.fetchall()
+        self.cursor.execute("SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE TRIM(order_date)=? GROUP BY shop_name)", (target_date.strip(),))
+        total_disc = self.cursor.fetchone()[0] or 0.0
+
+        def build_summary_print_text():
+            if not rows:
+                return ""
+            tot_p = sum((r[1] or 0) for r in rows)
+            g_sub = sum((r[2] or 0.0) for r in rows)
+            lines = ["================================", "EasyOrder", f"GODOWN SUMMARY - {target_date}", "--------------------------------"]
+            for pname, qty, tprice in rows:
+                lines.append(f"{pname}: {qty or 0} pcs = Tk.{tprice or 0:,.0f}")
+            lines.extend(["--------------------------------", f"Total Items: {tot_p} pcs ({len(rows)} types)"])
+            if total_disc > 0:
+                lines.append(f"Total Discount: -Tk.{total_disc:,.0f}")
+            lines.extend([f"NET GRAND TOTAL: Tk.{max(0.0, g_sub - total_disc):,.0f}", "================================\n\n\n"])
+            return "\n".join(lines)
+
+        def print_summary(e=None):
+            if not rows:
+                self.show_snack("No summary data to print!", is_error=True)
+                return
+            self.send_to_bluetooth_printer(build_summary_print_text(), title="Print Summary")
+
+        hdr_bar = ft.Container(
+            bgcolor=self.theme["CARD_BG"],
+            padding=ft.padding.symmetric(horizontal=16, vertical=10),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    ft.Column(spacing=1, expand=True, controls=[ft.Text("Godown Summary", size=15, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"Date: {target_date}", size=11, color=self.theme["TEXT_MUTED"])]),
+                    ft.Row(
+                        spacing=5,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.IconButton(icon=ft.Icons.CALENDAR_TODAY, icon_color="white", bgcolor=self.theme["SECONDARY"], icon_size=16, width=32, height=32, padding=0, tooltip=f"Select Date ({target_date})", on_click=lambda e, d=target_date: self.open_date_picker(d, lambda nd: self.show_summary_screen(nd))),
+                            ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=16, width=32, height=32, padding=0, tooltip="Print Summary", on_click=print_summary),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        self.frozen_top.controls.extend([hdr_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        if not rows:
+            self.body_area.controls.append(self._empty_state_card(ft.Icons.INVENTORY_ROUNDED, f"No Godown Data for {target_date}", "Product summary will appear automatically once orders are placed."))
+            self.page.update()
+            return
+
+        total_pcs = sum((r[1] or 0) for r in rows)
+        sub_total = sum((r[2] or 0.0) for r in rows)
+        grand_total = max(0.0, sub_total - total_disc)
+        strip_fg = "white" if self.is_dark_mode else self.theme["PRIMARY"]
+        tot_bar = ft.Container(bgcolor=self.theme["STRIP_BG"], padding=ft.padding.symmetric(horizontal=16, vertical=10), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(f"Total Ordered: {total_pcs} pcs ({len(rows)} items)", size=12, weight=ft.FontWeight.BOLD, color=strip_fg, expand=True), ft.Text(f"৳ {grand_total:,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])]))
+        self.frozen_top.controls.extend([tot_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
+        for pname, qty, tprice in rows:
+            card = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=3), padding=ft.padding.symmetric(horizontal=14, vertical=12), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Text(f"{qty or 0} pcs | ৳{tprice or 0.0:,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])]))
+            def make_godown_toggle(c_ctrl):
+                state = {"marked": False}
+                def toggle_card(e):
+                    state["marked"] = not state["marked"]
+                    m = state["marked"]
+                    c_ctrl.bgcolor = self.theme["HIGHLIGHT_BG"] if m else self.theme["CARD_BG"]
+                    c_ctrl.border = ft.border.all(1.8 if m else 1, self.theme["ACCENT"] if m else self.theme["BORDER_COLOR"])
+                    c_ctrl.update()
+                return toggle_card
+            card.on_click = make_godown_toggle(card)
+            self.body_area.controls.append(card)
+        self.page.update()
