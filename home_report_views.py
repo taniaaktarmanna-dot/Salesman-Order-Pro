@@ -11,7 +11,7 @@ class HomeReportMixin:
         cur_month = now_dt.strftime("%Y-%m")
 
         hdr = ft.Container(
-            padding=ft.padding.only(left=15, right=15, top=6, bottom=0),
+            padding=ft.padding.only(left=15, right=15, top=6, bottom=4),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 controls=[
@@ -44,7 +44,6 @@ class HomeReportMixin:
                 ],
             ),
         )
-
         self.cursor.execute("SELECT COALESCE(SUM(total_price), 0), COALESCE(SUM(quantity), 0), COUNT(DISTINCT product_name) FROM orders WHERE order_date=?", (today,))
         t_sub, t_pcs, t_sku = self.cursor.fetchone()
         self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE order_date=? GROUP BY shop_name)", (today,))
@@ -55,12 +54,13 @@ class HomeReportMixin:
         self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name, order_date)", (f"{cur_month}%",))
         total_sales = max(0.0, m_sub - self.cursor.fetchone()[0])
 
-        monthly_target = getattr(self, "monthly_target", 250000.0) or 250000.0
-        rem_days = max(1, (30 - now_dt.day + 1))
+        monthly_target = self.get_monthly_total_target()
+        rem_days = self.get_remaining_working_days()
         rem_target = max(0.0, monthly_target - total_sales)
         daily_target = rem_target / rem_days if rem_target > 0 else 0.0
         daily_pct = min(1.0, today_ordered / daily_target) if daily_target > 0 else 0.0
         month_pct = min(1.0, total_sales / monthly_target) if monthly_target > 0 else 0.0
+
         self.cursor.execute("SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1", (today,))
         top_row = self.cursor.fetchone()
         top_item_str = f"{top_row[0]} ({top_row[1]} pcs)" if top_row else "None"
@@ -68,7 +68,6 @@ class HomeReportMixin:
         self.cursor.execute("SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1", (today,))
         last_shop_row = self.cursor.fetchone()
         last_shop_str = last_shop_row[0] if last_shop_row else "No orders yet"
-
         def stat_card(title, val_txt, val_col, icon_name, icon_fg, bg_l, bg_d):
             return ft.Container(
                 expand=True,
@@ -100,33 +99,9 @@ class HomeReportMixin:
                 ),
             )
 
-        stats_grid = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15),
-            content=ft.Column(
-                spacing=7,
-                controls=[
-                    ft.Row(
-                        spacing=8,
-                        controls=[
-                            stat_card("Today's Ordered", f"৳ {today_ordered:,.0f}", self.theme["SECONDARY"], ft.Icons.RECEIPT_LONG_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A"),
-                            stat_card("Total Sales", f"৳ {total_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP_ROUNDED, "#059669", "#D1FAE5", "#064E3B"),
-                        ],
-                    ),
-                    ft.Row(
-                        spacing=8,
-                        controls=[
-                            stat_card("Today's SKU", f"{t_pcs} pcs ({t_sku})", "#D97706", ft.Icons.SHOPPING_BAG_ROUNDED, "#D97706", "#FEF3C7", "#451A03"),
-                            stat_card("Total Target's", f"৳ {monthly_target:,.0f}", self.theme["TEXT_DARK"], ft.Icons.TRACK_CHANGES_ROUNDED, "#4F46E5", "#E0E7FF", "#1E1B4B"),
-                        ],
-                    ),
-                ],
-            ),
-        )
-
         def target_bar_card(label_txt, cur_v, tgt_v, pct_v, bar_col, pill_bg_l, pill_bg_d):
             pct_int = int(round(pct_v * 100))
             return ft.Container(
-                margin=ft.margin.symmetric(horizontal=15),
                 padding=ft.padding.symmetric(horizontal=11, vertical=7),
                 bgcolor=self.theme["CARD_BG"],
                 border=ft.border.all(1, self.theme["BORDER_COLOR"]),
@@ -150,9 +125,7 @@ class HomeReportMixin:
                     ],
                 ),
             )
-
         highlights_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15),
             padding=ft.padding.symmetric(horizontal=12, vertical=8),
             bgcolor=self.theme["CARD_BG"],
             border=ft.border.all(1, self.theme["BORDER_COLOR"]),
@@ -194,7 +167,6 @@ class HomeReportMixin:
         )
 
         new_order_btn = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15),
             height=42,
             bgcolor=self.theme["ACCENT"],
             border_radius=10,
@@ -209,34 +181,7 @@ class HomeReportMixin:
                 ],
             ),
         )
-
-        def nav_tile(title, icon_name, fg_col, bg_l, bg_d, click_fn):
-            return ft.Container(
-                expand=True,
-                height=44,
-                bgcolor=self.theme["CARD_BG"],
-                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                border_radius=10,
-                padding=ft.padding.symmetric(horizontal=9),
-                on_click=click_fn,
-                content=ft.Row(
-                    spacing=7,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    controls=[
-                        ft.Container(
-                            width=28,
-                            height=28,
-                            border_radius=7,
-                            bgcolor=bg_d if self.is_dark_mode else bg_l,
-                            alignment=ft.alignment.center,
-                            content=ft.Icon(icon_name, size=16, color=fg_col),
-                        ),
-                        ft.Text(title, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                    ],
-                ),
-            )
-
-        menu_rows = ft.Container(
+        top_section = ft.Container(
             padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
                 spacing=7,
@@ -244,15 +189,73 @@ class HomeReportMixin:
                     ft.Row(
                         spacing=8,
                         controls=[
-                            nav_tile("Manage Shops", ft.Icons.STORE_MALL_DIRECTORY_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A", self.show_manage_shops_screen),
-                            nav_tile("Manage Products", ft.Icons.CATEGORY_ROUNDED, "#059669", "#D1FAE5", "#064E3B", self.show_manage_products_screen),
+                            stat_card("Today's Ordered", f"৳ {today_ordered:,.0f}", self.theme["SECONDARY"], ft.Icons.RECEIPT_LONG_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A"),
+                            stat_card("Total Sales", f"৳ {total_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP_ROUNDED, "#059669", "#D1FAE5", "#064E3B"),
                         ],
                     ),
                     ft.Row(
                         spacing=8,
                         controls=[
-                            nav_tile("Monthly Report", ft.Icons.BAR_CHART_ROUNDED, "#7C3AED", "#EDE9FE", "#2E1065", lambda e: self.show_monthly_report_screen()),
-                            nav_tile("Due Khata", ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, "#DC2626", "#FEE2E2", "#450A0A", self.show_due_khata_screen),
+                            stat_card("Today's SKU", f"{t_pcs} pcs ({t_sku})", "#D97706", ft.Icons.SHOPPING_BAG_ROUNDED, "#D97706", "#FEF3C7", "#451A03"),
+                            stat_card("Total Target's", f"৳ {monthly_target:,.0f}", self.theme["TEXT_DARK"], ft.Icons.TRACK_CHANGES_ROUNDED, "#4F46E5", "#E0E7FF", "#1E1B4B"),
+                        ],
+                    ),
+                    target_bar_card("Today's Targets", today_ordered, daily_target, daily_pct, self.theme["ACCENT"], "#D1FAE5", "#064E3B"),
+                    target_bar_card("This Month Target's", total_sales, monthly_target, month_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
+                    highlights_card,
+                    new_order_btn,
+                ],
+            ),
+        )
+
+        def nav_tile(title, subtitle, icon_name, fg_col, bg_l, bg_d, click_fn):
+            return ft.Container(
+                expand=True,
+                bgcolor=self.theme["CARD_BG"],
+                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                border_radius=12,
+                padding=ft.padding.symmetric(horizontal=8, vertical=10),
+                alignment=ft.alignment.center,
+                on_click=click_fn,
+                content=ft.Column(
+                    spacing=4,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Container(
+                            width=34,
+                            height=34,
+                            border_radius=9,
+                            bgcolor=bg_d if self.is_dark_mode else bg_l,
+                            alignment=ft.alignment.center,
+                            content=ft.Icon(icon_name, size=18, color=fg_col),
+                        ),
+                        ft.Text(title, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                        ft.Text(subtitle, size=10.5, color=self.theme["TEXT_MUTED"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ],
+                ),
+            )
+        menu_grid = ft.Container(
+            expand=True,
+            padding=ft.padding.only(left=15, right=15, top=8, bottom=10),
+            content=ft.Column(
+                expand=True,
+                spacing=8,
+                controls=[
+                    ft.Row(
+                        expand=True,
+                        spacing=8,
+                        controls=[
+                            nav_tile("Manage Shops", "Add & edit shops", ft.Icons.STORE_MALL_DIRECTORY_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A", self.show_manage_shops_screen),
+                            nav_tile("Manage Products", "Prices & categories", ft.Icons.CATEGORY_ROUNDED, "#059669", "#D1FAE5", "#064E3B", self.show_manage_products_screen),
+                        ],
+                    ),
+                    ft.Row(
+                        expand=True,
+                        spacing=8,
+                        controls=[
+                            nav_tile("Monthly Report", "Sales & profit stats", ft.Icons.BAR_CHART_ROUNDED, "#7C3AED", "#EDE9FE", "#2E1065", lambda e: self.show_monthly_report_screen()),
+                            nav_tile("Due Khata", "Track shop dues", ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, "#DC2626", "#FEE2E2", "#450A0A", self.show_due_khata_screen),
                         ],
                     ),
                 ],
@@ -262,15 +265,11 @@ class HomeReportMixin:
         self.body_area.controls.append(
             ft.Column(
                 expand=True,
-                alignment=ft.MainAxisAlignment.SPACE_EVENLY,
+                spacing=0,
                 controls=[
                     hdr,
-                    stats_grid,
-                    target_bar_card("Today's Targets", today_ordered, daily_target, daily_pct, self.theme["ACCENT"], "#D1FAE5", "#064E3B"),
-                    target_bar_card("This Month Target's", total_sales, monthly_target, month_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
-                    highlights_card,
-                    new_order_btn,
-                    menu_rows,
+                    top_section,
+                    menu_grid,
                 ],
             )
         )
@@ -305,7 +304,6 @@ class HomeReportMixin:
             FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name ORDER BY net_s DESC
         """, (f"{target_month}%", f"{target_month}%"))
         shop_rows = self.cursor.fetchall()
-
         def print_monthly_report(e=None):
             if not prod_rows:
                 self.show_snack(f"No delivered orders found in {target_month}!", is_error=True)
@@ -390,7 +388,6 @@ class HomeReportMixin:
                 ],
             ),
         )
-
         tab_bar = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=3,

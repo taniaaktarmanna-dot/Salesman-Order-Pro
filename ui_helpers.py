@@ -82,6 +82,7 @@ class UIHelpersMixin:
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
         self.body_area.scroll = ft.ScrollMode.AUTO if scrollable else None
+
     def _empty_state_card(self, icon_name, title, subtitle):
         icon_fg = "#60A5FA" if self.is_dark_mode else self.theme["SECONDARY"]
         badge_bg = "#1E293B" if self.is_dark_mode else self.theme["STRIP_BG"]
@@ -159,6 +160,7 @@ class UIHelpersMixin:
 
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
         self.show_print_preview_dialog(f"{title} / Share", receipt_text)
+
     def show_snack(self, msg, is_error=False):
         snack = ft.SnackBar(
             content=ft.Text(msg, color="white", weight=ft.FontWeight.BOLD),
@@ -258,6 +260,65 @@ class UIHelpersMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_custom)],
         )
         self._open_overlay(dlg)
+
+    def open_month_picker(self, current_month_str, on_select_callback):
+        try:
+            dt = datetime.strptime(current_month_str, "%Y-%m")
+        except ValueError:
+            dt = datetime.now()
+
+        yr_tf = ft.TextField(label="Year", value=str(dt.year), width=110, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
+        mo_tf = ft.TextField(label="Month (01-12)", value=f"{dt.month:02d}", width=110, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
+
+        def pick_this_month(ev):
+            chosen = datetime.now().strftime("%Y-%m")
+            dlg.open = False
+            on_select_callback(chosen)
+
+        def pick_last_month(ev):
+            first_of_this = datetime.now().replace(day=1)
+            last_m = (first_of_this - timedelta(days=1)).strftime("%Y-%m")
+            dlg.open = False
+            on_select_callback(last_m)
+
+        def apply_custom(ev):
+            try:
+                y = int(yr_tf.value.strip())
+                m = int(mo_tf.value.strip())
+                chosen = datetime(y, m, 1).strftime("%Y-%m")
+                dlg.open = False
+                on_select_callback(chosen)
+            except Exception:
+                self.show_snack("Invalid month! Enter valid Year & Month (1-12).", is_error=True)
+
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        dlg = ft.AlertDialog(
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
+            title=ft.Text("Select Month", weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                spacing=10,
+                controls=[
+                    ft.Row(
+                        spacing=6,
+                        controls=[
+                            ft.Container(expand=True, bgcolor=self.theme["ACCENT"], border_radius=6, padding=ft.padding.symmetric(vertical=10, horizontal=4), alignment=ft.alignment.center, on_click=pick_this_month, content=ft.Text("This Month", color="white", size=12, weight=ft.FontWeight.BOLD)),
+                            ft.Container(expand=True, bgcolor=self.theme["SECONDARY"], border_radius=6, padding=ft.padding.symmetric(vertical=10, horizontal=4), alignment=ft.alignment.center, on_click=pick_last_month, content=ft.Text("Last Month", color="white", size=12, weight=ft.FontWeight.BOLD)),
+                        ],
+                    ),
+                    ft.Text("Or enter custom month:", size=12, color=self.theme["TEXT_MUTED"]),
+                    ft.Row(spacing=8, controls=[yr_tf, mo_tf]),
+                ],
+            ),
+            actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_custom)],
+        )
+        self._open_overlay(dlg)
+
     def show_login_screen(self, e=None):
         self.is_logged_in = False
         self.nav_bar.controls.clear()
