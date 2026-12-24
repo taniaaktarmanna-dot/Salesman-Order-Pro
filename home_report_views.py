@@ -44,37 +44,58 @@ class HomeReportMixin:
                 ],
             ),
         )
-        self.cursor.execute("SELECT COUNT(DISTINCT shop_name), COALESCE(SUM(total_price), 0) FROM orders WHERE order_date=?", (today,))
-        t_shops, t_sub = self.cursor.fetchone()
+
+        self.cursor.execute("SELECT COALESCE(SUM(total_price), 0), COALESCE(SUM(quantity), 0), COUNT(DISTINCT product_name) FROM orders WHERE order_date=?", (today,))
+        t_sub, t_pcs, t_sku = self.cursor.fetchone()
         self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE order_date=? GROUP BY shop_name)", (today,))
-        t_sales = max(0.0, t_sub - self.cursor.fetchone()[0])
+        today_ordered = max(0.0, t_sub - self.cursor.fetchone()[0])
 
-        self.cursor.execute("SELECT COUNT(DISTINCT shop_name), COALESCE(SUM(total_price), 0) FROM delivered_orders WHERE order_date LIKE ?", (f"{cur_month}%",))
-        m_shops, m_sub = self.cursor.fetchone()
+        self.cursor.execute("SELECT COALESCE(SUM(total_price), 0) FROM delivered_orders WHERE order_date LIKE ?", (f"{cur_month}%",))
+        m_sub = self.cursor.fetchone()[0]
         self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name, order_date)", (f"{cur_month}%",))
-        m_sales = max(0.0, m_sub - self.cursor.fetchone()[0])
+        total_sales = max(0.0, m_sub - self.cursor.fetchone()[0])
 
-        self.cursor.execute("SELECT COALESCE(SUM(CASE WHEN entry_type='DUE' THEN amount ELSE -amount END), 0) FROM due_ledger")
-        total_due = max(0.0, self.cursor.fetchone()[0] or 0.0)
+        monthly_target = getattr(self, "monthly_target", 250000.0) or 250000.0
+        rem_days = max(1, (30 - now_dt.day + 1))
+        rem_target = max(0.0, monthly_target - total_sales)
+        daily_target = rem_target / rem_days if rem_target > 0 else 0.0
+        daily_pct = min(1.0, today_ordered / daily_target) if daily_target > 0 else 0.0
+        month_pct = min(1.0, total_sales / monthly_target) if monthly_target > 0 else 0.0
+        self.cursor.execute("SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1", (today,))
+        top_row = self.cursor.fetchone()
+        top_item_str = f"{top_row[0]} ({top_row[1]} pcs)" if top_row else "None"
 
-        def stat_box(title, val_txt, accent_col, icon_name):
+        self.cursor.execute("SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1", (today,))
+        last_shop_row = self.cursor.fetchone()
+        last_shop_str = last_shop_row[0] if last_shop_row else "No orders yet"
+
+        def stat_card(title, val_txt, val_col, icon_name, icon_fg, bg_l, bg_d):
             return ft.Container(
                 expand=True,
                 bgcolor=self.theme["CARD_BG"],
                 border=ft.border.all(1, self.theme["BORDER_COLOR"]),
                 border_radius=12,
                 padding=ft.padding.symmetric(horizontal=10, vertical=8),
-                content=ft.Column(
-                    spacing=3,
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     controls=[
-                        ft.Row(
-                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        ft.Column(
+                            spacing=2,
+                            expand=True,
                             controls=[
                                 ft.Text(title, size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
-                                ft.Icon(icon_name, size=15, color=accent_col),
+                                ft.Text(val_txt, size=15.5, weight=ft.FontWeight.BOLD, color=val_col, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ],
                         ),
-                        ft.Text(val_txt, size=16.5, weight=ft.FontWeight.BOLD, color=accent_col),
+                        ft.Container(
+                            width=34,
+                            height=34,
+                            border_radius=10,
+                            bgcolor=bg_d if self.is_dark_mode else bg_l,
+                            alignment=ft.alignment.center,
+                            content=ft.Icon(icon_name, size=18, color=icon_fg),
+                        ),
                     ],
                 ),
             )
@@ -82,49 +103,158 @@ class HomeReportMixin:
         stats_grid = ft.Container(
             padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
-                spacing=8,
+                spacing=7,
                 controls=[
-                    ft.Row(spacing=8, controls=[stat_box("TODAY'S SALES", f"৳ {t_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP), stat_box("TODAY'S SHOPS", str(t_shops), self.theme["SECONDARY"], ft.Icons.STOREFRONT)]),
-                    ft.Row(spacing=8, controls=[stat_box("MONTHLY DELIVERED", f"৳ {m_sales:,.0f}", "#8B5CF6", ft.Icons.CALENDAR_MONTH), stat_box("MARKET DUE", f"৳ {total_due:,.0f}", self.theme["DANGER"], ft.Icons.ACCOUNT_BALANCE_WALLET)]),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            stat_card("Today's Ordered", f"৳ {today_ordered:,.0f}", self.theme["SECONDARY"], ft.Icons.RECEIPT_LONG_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A"),
+                            stat_card("Total Sales", f"৳ {total_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP_ROUNDED, "#059669", "#D1FAE5", "#064E3B"),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            stat_card("Today's SKU", f"{t_pcs} pcs ({t_sku})", "#D97706", ft.Icons.SHOPPING_BAG_ROUNDED, "#D97706", "#FEF3C7", "#451A03"),
+                            stat_card("Total Target's", f"৳ {monthly_target:,.0f}", self.theme["TEXT_DARK"], ft.Icons.TRACK_CHANGES_ROUNDED, "#4F46E5", "#E0E7FF", "#1E1B4B"),
+                        ],
+                    ),
                 ],
             ),
         )
-        def menu_btn(title, subtitle, icon_name, color_hex, click_fn):
+
+        def target_bar_card(label_txt, cur_v, tgt_v, pct_v, bar_col, pill_bg_l, pill_bg_d):
+            pct_int = int(round(pct_v * 100))
             return ft.Container(
-                expand=True,
-                height=112,
+                margin=ft.margin.symmetric(horizontal=15),
+                padding=ft.padding.symmetric(horizontal=11, vertical=7),
                 bgcolor=self.theme["CARD_BG"],
                 border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                border_radius=12,
-                padding=ft.padding.symmetric(horizontal=8, vertical=6),
-                alignment=ft.alignment.center,
-                on_click=click_fn,
+                border_radius=10,
                 content=ft.Column(
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                    spacing=2,
+                    spacing=5,
                     controls=[
-                        ft.Container(
-                            width=38,
-                            height=38,
-                            border_radius=10,
-                            bgcolor=f"{color_hex}18",
-                            alignment=ft.alignment.center,
-                            content=ft.Icon(icon_name, size=21, color=color_hex),
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            controls=[
+                                ft.Text(f"{label_txt}: ৳ {cur_v:,.0f} / ৳ {tgt_v:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                                ft.Container(
+                                    padding=ft.padding.symmetric(horizontal=7, vertical=1),
+                                    border_radius=8,
+                                    bgcolor=pill_bg_d if self.is_dark_mode else pill_bg_l,
+                                    content=ft.Text(f"{pct_int}%", size=10.5, weight=ft.FontWeight.BOLD, color=bar_col),
+                                ),
+                            ],
                         ),
-                        ft.Text(title, size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                        ft.Text(subtitle, size=9.5, color=self.theme["TEXT_MUTED"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                        ft.ProgressBar(value=pct_v, height=6.5, border_radius=6, color=bar_col, bgcolor=self.theme["BTN_NEUTRAL"]),
                     ],
                 ),
             )
 
-        action_grid = ft.Container(
+        highlights_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15),
+            padding=ft.padding.symmetric(horizontal=12, vertical=8),
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+            border_radius=10,
+            content=ft.Column(
+                spacing=4,
+                controls=[
+                    ft.Row(
+                        spacing=5,
+                        controls=[
+                            ft.Icon(ft.Icons.AUTO_AWESOME_ROUNDED, size=15, color=self.theme["SECONDARY"]),
+                            ft.Text("Quick Highlights", size=12, weight=ft.FontWeight.BOLD, color="#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Column(
+                                spacing=1,
+                                expand=True,
+                                controls=[
+                                    ft.Text("Top Item Today", size=9.5, color=self.theme["TEXT_MUTED"]),
+                                    ft.Text(top_item_str, size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ],
+                            ),
+                            ft.Container(width=1, height=24, bgcolor=self.theme["BORDER_COLOR"]),
+                            ft.Column(
+                                spacing=1,
+                                expand=True,
+                                controls=[
+                                    ft.Text("Last Order Shop", size=9.5, color=self.theme["TEXT_MUTED"]),
+                                    ft.Text(last_shop_str, size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        new_order_btn = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15),
+            height=42,
+            bgcolor=self.theme["ACCENT"],
+            border_radius=10,
+            alignment=ft.alignment.center,
+            on_click=self.show_order_screen,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.CENTER,
+                spacing=7,
+                controls=[
+                    ft.Icon(ft.Icons.ADD_SHOPPING_CART_ROUNDED, color="white", size=19),
+                    ft.Text("Take New Order", color="white", size=14, weight=ft.FontWeight.BOLD),
+                ],
+            ),
+        )
+
+        def nav_tile(title, icon_name, fg_col, bg_l, bg_d, click_fn):
+            return ft.Container(
+                expand=True,
+                height=44,
+                bgcolor=self.theme["CARD_BG"],
+                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                border_radius=10,
+                padding=ft.padding.symmetric(horizontal=9),
+                on_click=click_fn,
+                content=ft.Row(
+                    spacing=7,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Container(
+                            width=28,
+                            height=28,
+                            border_radius=7,
+                            bgcolor=bg_d if self.is_dark_mode else bg_l,
+                            alignment=ft.alignment.center,
+                            content=ft.Icon(icon_name, size=16, color=fg_col),
+                        ),
+                        ft.Text(title, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ],
+                ),
+            )
+
+        menu_rows = ft.Container(
             padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
-                spacing=8,
+                spacing=7,
                 controls=[
-                    ft.Row(spacing=8, controls=[menu_btn("Manage Shops", "Add & edit shops", ft.Icons.STORE_MALL_DIRECTORY_ROUNDED, "#3B82F6", self.show_manage_shops_screen), menu_btn("Manage Products", "Prices & categories", ft.Icons.INVENTORY_2_ROUNDED, "#10B981", self.show_manage_products_screen)]),
-                    ft.Row(spacing=8, controls=[menu_btn("Monthly Report", "Sales & profit stats", ft.Icons.BAR_CHART_ROUNDED, "#8B5CF6", lambda e: self.show_monthly_report_screen()), menu_btn("Due Khata", "Track shop dues", ft.Icons.MENU_BOOK_ROUNDED, "#F59E0B", self.show_due_khata_screen)]),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            nav_tile("Manage Shops", ft.Icons.STORE_MALL_DIRECTORY_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A", self.show_manage_shops_screen),
+                            nav_tile("Manage Products", ft.Icons.CATEGORY_ROUNDED, "#059669", "#D1FAE5", "#064E3B", self.show_manage_products_screen),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            nav_tile("Monthly Report", ft.Icons.BAR_CHART_ROUNDED, "#7C3AED", "#EDE9FE", "#2E1065", lambda e: self.show_monthly_report_screen()),
+                            nav_tile("Due Khata", ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, "#DC2626", "#FEE2E2", "#450A0A", self.show_due_khata_screen),
+                        ],
+                    ),
                 ],
             ),
         )
@@ -133,7 +263,15 @@ class HomeReportMixin:
             ft.Column(
                 expand=True,
                 alignment=ft.MainAxisAlignment.SPACE_EVENLY,
-                controls=[hdr, stats_grid, action_grid],
+                controls=[
+                    hdr,
+                    stats_grid,
+                    target_bar_card("Today's Targets", today_ordered, daily_target, daily_pct, self.theme["ACCENT"], "#D1FAE5", "#064E3B"),
+                    target_bar_card("This Month Target's", total_sales, monthly_target, month_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
+                    highlights_card,
+                    new_order_btn,
+                    menu_rows,
+                ],
             )
         )
         self.page.update()
