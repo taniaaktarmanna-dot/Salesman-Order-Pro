@@ -170,39 +170,73 @@ class MemoGodownMixin:
             return
 
         search_q = [""]
+        qty_inputs = {}
         list_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=230)
 
-        def add_selected_product(pname, pprice):
-            self.cursor.execute("SELECT id, quantity, total_price FROM orders WHERE shop_name=? AND order_date=? AND product_name=?", (shop_name, target_date, pname))
-            existing = self.cursor.fetchone()
-            if existing:
-                new_q = existing[1] + 1
-                self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE id=?", (new_q, new_q * pprice, existing[0]))
-            else:
-                self.cursor.execute("INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (shop_name, shop_phone, shop_addr, pname, 1, pprice, target_date, cur_disc))
-            self.conn.commit()
-            dlg.open = False
-            self.show_shop_order_details(shop_name, target_date)
-            self.show_snack(f"Added {pname} to memo!")
+        def update_action_btn():
+            has_qty = any(v > 0 for v in qty_inputs.values())
+            action_btn.text = "Done" if has_qty else "Close"
+            action_btn.bgcolor = self.theme["ACCENT"] if has_qty else None
+            action_btn.color = "white" if has_qty else None
+            action_btn.update()
 
         def rebuild_list():
             q = search_q[0].strip().lower()
             list_col.controls.clear()
             for _, pname, pprice, pcat, _ in self.cached_products:
                 if q in pname.lower() or q in pcat.lower():
-                    list_col.controls.append(ft.Container(padding=8, bgcolor=self.theme["BG_COLOR"], border_radius=6, on_click=lambda ev, n=pname, pr=pprice: add_selected_product(n, pr), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, expand=True, controls=[ft.Text(pname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{pcat} | ৳{pprice:,.0f}", size=10, color=self.theme["TEXT_MUTED"])]), ft.Icon(ft.Icons.ADD_CIRCLE, color=self.theme["ACCENT"], size=20)])))
+                    cur_v = qty_inputs.get(pname, 0)
+                    q_tf = ft.TextField(value=str(cur_v) if cur_v > 0 else "", hint_text="0", width=52, height=32, text_size=13, text_align=ft.TextAlign.CENTER, keyboard_type=ft.KeyboardType.NUMBER, content_padding=ft.padding.symmetric(horizontal=4, vertical=2), bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["ACCENT"] if cur_v > 0 else self.theme["BORDER_COLOR"])
+
+                    def make_qty_handler(pr_name, tf_ctrl):
+                        def on_q_change(ev):
+                            raw = tf_ctrl.value.strip()
+                            try:
+                                val = max(0, int(raw)) if raw else 0
+                            except ValueError:
+                                val = 0
+                            if val > 0:
+                                qty_inputs[pr_name] = val
+                                tf_ctrl.border_color = self.theme["ACCENT"]
+                            else:
+                                qty_inputs.pop(pr_name, None)
+                                tf_ctrl.border_color = self.theme["BORDER_COLOR"]
+                            tf_ctrl.update()
+                            update_action_btn()
+                        return on_q_change
+
+                    q_tf.on_change = make_qty_handler(pname, q_tf)
+                    list_col.controls.append(ft.Container(padding=ft.padding.symmetric(horizontal=8, vertical=6), bgcolor=self.theme["BG_COLOR"], border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, expand=True, controls=[ft.Text(pname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{pcat} | ৳{pprice:,.0f}", size=10, color=self.theme["TEXT_MUTED"])]), q_tf])))
             self.page.update()
 
         def on_s_change(ev):
             search_q[0] = ev.control.value
             rebuild_list()
 
-        def close_dlg(ev):
+        def on_action_click(ev):
+            to_add = {k: v for k, v in qty_inputs.items() if v > 0}
+            if not to_add:
+                dlg.open = False
+                self.page.update()
+                return
+            price_map = {r[1]: r[2] for r in self.cached_products}
+            for pname, add_q in to_add.items():
+                pprice = price_map.get(pname, 0.0)
+                self.cursor.execute("SELECT id, quantity, total_price FROM orders WHERE shop_name=? AND order_date=? AND product_name=?", (shop_name, target_date, pname))
+                existing = self.cursor.fetchone()
+                if existing:
+                    new_q = existing[1] + add_q
+                    self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE id=?", (new_q, new_q * pprice, existing[0]))
+                else:
+                    self.cursor.execute("INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (shop_name, shop_phone, shop_addr, pname, add_q, add_q * pprice, target_date, cur_disc))
+            self.conn.commit()
             dlg.open = False
-            self.page.update()
+            self.show_shop_order_details(shop_name, target_date)
+            self.show_snack(f"Added {len(to_add)} item(s) to memo!")
 
+        action_btn = ft.TextButton("Close", on_click=on_action_click)
         rebuild_list()
-        dlg = ft.AlertDialog(title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4), content_padding=ft.padding.symmetric(horizontal=16, vertical=8), actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8), title=ft.Text("Add Item to Memo", size=15, weight=ft.FontWeight.BOLD), content=ft.Column(tight=True, width=285, spacing=6, controls=[ft.TextField(hint_text="Search Products...", text_size=13, on_change=on_s_change), list_col]), actions=[ft.TextButton("Close", on_click=close_dlg)])
+        dlg = ft.AlertDialog(title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4), content_padding=ft.padding.symmetric(horizontal=16, vertical=8), actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8), title=ft.Text("Add Item to Memo", size=15, weight=ft.FontWeight.BOLD), content=ft.Column(tight=True, width=285, spacing=6, controls=[ft.TextField(hint_text="Search Products...", text_size=13, on_change=on_s_change), list_col]), actions=[action_btn])
         self._open_overlay(dlg)
 
     def show_shop_order_details(self, shop_name, order_date=None):
@@ -217,8 +251,8 @@ class MemoGodownMixin:
         shop_phone, shop_addr = items[0][4] or "N/A", items[0][5] or "N/A"
         sub_bill, disc_bill = sum(row[3] for row in items), max(row[6] for row in items)
         net_bill = max(0.0, sub_bill - disc_bill)
-        memo_total_txt = ft.Text(f"Net: ৳ {net_bill:,.0f}", size=15, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
-        disc_sub_txt = ft.Text(f"Sub: ৳{sub_bill:,.0f} | Disc: ৳{disc_bill:,.0f}" if disc_bill > 0 else f"Phone: {shop_phone}", size=11, color=self.theme["TEXT_DARK"])
+        memo_total_txt = ft.Text(f"Net: ৳ {net_bill:,.0f}", size=13.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
+        disc_sub_txt = ft.Text(f"Sub: ৳{sub_bill:,.0f} • Disc: ৳{disc_bill:,.0f}" if disc_bill > 0 else f"Phone: {shop_phone}", size=10.5, weight=ft.FontWeight.W_500, color=self.theme["TEXT_DARK"])
 
         def send_memo_to_due(ev=None):
             self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
@@ -240,11 +274,105 @@ class MemoGodownMixin:
             lines.extend([f"NET PAYABLE: Tk.{max(0.0, cur_sub - cur_disc):,.0f}", "================================\n\n\n"])
             self.send_to_bluetooth_printer("\n".join(lines), title="Memo Receipt")
 
-        top_bar = ft.Container(padding=ft.padding.symmetric(horizontal=16, vertical=6), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._back_btn(lambda e: self.show_orders_list_screen(target_date)), ft.Row(spacing=6, controls=[ft.Container(bgcolor=self.theme["ACCENT"], border_radius=6, padding=ft.padding.symmetric(horizontal=9, vertical=6), on_click=lambda e: self._open_add_item_to_memo_dialog(shop_name, shop_phone, shop_addr, target_date, disc_bill), content=ft.Text("+ Add Item", color="white", size=11, weight=ft.FontWeight.BOLD)), ft.Container(bgcolor=self.theme["WARNING"], border_radius=6, padding=ft.padding.symmetric(horizontal=9, vertical=6), on_click=send_memo_to_due, content=ft.Text("Send to Due", color="white", size=11, weight=ft.FontWeight.BOLD))])]))
-        shop_hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-        info_card = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=4), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1.5, self.theme["SECONDARY"]), border_radius=10, padding=ft.padding.symmetric(horizontal=12, vertical=10), content=ft.Column(spacing=5, controls=[ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._shop_avatar(shop_name, size=34), ft.Column(spacing=1, expand=True, controls=[ft.Text(shop_name, size=14, weight=ft.FontWeight.BOLD, color=shop_hdr_fg), ft.Text(f"Address: {shop_addr} | {target_date}", size=11, color=self.theme["TEXT_MUTED"])]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.CALL, icon_color="white", bgcolor=self.theme["ACCENT"], icon_size=17, width=34, height=34, tooltip="Call Shop", on_click=lambda e: self._call_shop(shop_phone)), ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=17, width=34, height=34, tooltip="Print / Share Memo", on_click=print_single_memo), ft.IconButton(icon=ft.Icons.DELETE, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=17, width=34, height=34, tooltip="Delete Memo", on_click=lambda e, s=shop_name, d=target_date: self.delete_shop_memo(s, d))])]), ft.Text("- - - - - - - - - - - - - - - - - - - - - - - - -", size=10, color=self.theme["TEXT_MUTED"]), ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[disc_sub_txt, memo_total_txt])]))
-        self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        due_tint_bg = "#451A03" if self.is_dark_mode else "#FEF3C7"
+        due_tint_fg = "#FBBF24" if self.is_dark_mode else "#B45309"
+        top_bar = ft.Container(
+            padding=ft.padding.symmetric(horizontal=16, vertical=4),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    self._back_btn(lambda e: self.show_orders_list_screen(target_date)),
+                    ft.Row(
+                        spacing=7,
+                        controls=[
+                            ft.Container(
+                                height=32,
+                                bgcolor=self.theme["ACCENT"],
+                                border_radius=8,
+                                padding=ft.padding.symmetric(horizontal=10),
+                                alignment=ft.alignment.center,
+                                on_click=lambda e: self._open_add_item_to_memo_dialog(shop_name, shop_phone, shop_addr, target_date, disc_bill),
+                                content=ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.ADD_CIRCLE_OUTLINE, color="white", size=14), ft.Text("Add Item", color="white", size=11, weight=ft.FontWeight.BOLD)]),
+                            ),
+                            ft.Container(
+                                height=32,
+                                bgcolor=due_tint_bg,
+                                border=ft.border.all(1.2, self.theme["WARNING"]),
+                                border_radius=8,
+                                padding=ft.padding.symmetric(horizontal=10),
+                                alignment=ft.alignment.center,
+                                on_click=send_memo_to_due,
+                                content=ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, color=due_tint_fg, size=14), ft.Text("Send to Due", color=due_tint_fg, size=11, weight=ft.FontWeight.BOLD)]),
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        )
 
+        shop_hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
+        call_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
+        print_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
+        print_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
+        bill_strip_bg = "#0F172A" if self.is_dark_mode else self.theme["STRIP_BG"]
+
+        info_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=16, vertical=2),
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.only(
+                left=ft.BorderSide(4, self.theme["SECONDARY"]),
+                top=ft.BorderSide(1, self.theme["BORDER_COLOR"]),
+                right=ft.BorderSide(1, self.theme["BORDER_COLOR"]),
+                bottom=ft.BorderSide(1, self.theme["BORDER_COLOR"]),
+            ),
+            border_radius=8,
+            padding=ft.padding.symmetric(horizontal=10, vertical=6),
+            content=ft.Column(
+                spacing=5,
+                controls=[
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            self._shop_avatar(shop_name, size=28),
+                            ft.Column(
+                                spacing=1,
+                                expand=True,
+                                controls=[
+                                    ft.Text(shop_name, size=13, weight=ft.FontWeight.BOLD, color=shop_hdr_fg, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Row(
+                                        spacing=4,
+                                        controls=[
+                                            ft.Icon(ft.Icons.LOCATION_ON_OUTLINED, size=11, color=self.theme["TEXT_MUTED"]),
+                                            ft.Text(shop_addr, size=10.5, color=self.theme["TEXT_MUTED"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                            ft.Text("•", size=10, color=self.theme["TEXT_MUTED"]),
+                                            ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, size=10, color=self.theme["TEXT_MUTED"]),
+                                            ft.Text(target_date, size=10.5, color=self.theme["TEXT_MUTED"]),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            ft.Row(
+                                spacing=4,
+                                controls=[
+                                    ft.IconButton(icon=ft.Icons.CALL, icon_color=self.theme["ACCENT"], bgcolor=call_bg, icon_size=14, width=27, height=27, padding=0, tooltip="Call Shop", on_click=lambda e: self._call_shop(shop_phone)),
+                                    ft.IconButton(icon=ft.Icons.PRINT, icon_color=print_fg, bgcolor=print_bg, icon_size=14, width=27, height=27, padding=0, tooltip="Print / Share Memo", on_click=print_single_memo),
+                                    ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=14, width=27, height=27, padding=0, tooltip="Delete Memo", on_click=lambda e, s=shop_name, d=target_date: self.delete_shop_memo(s, d)),
+                                ],
+                            ),
+                        ],
+                    ),
+                    ft.Container(
+                        bgcolor=bill_strip_bg,
+                        border_radius=5,
+                        padding=ft.padding.symmetric(horizontal=8, vertical=4),
+                        content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[disc_sub_txt, memo_total_txt]),
+                    ),
+                ],
+            ),
+        )
+        self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         for oid, pname, qty, tprice, _, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
             qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
@@ -266,6 +394,7 @@ class MemoGodownMixin:
             row.content = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), price_txt]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=m_fn), qty_txt, ft.IconButton(icon=ft.Icons.ADD, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=p_fn)])])
             self.body_area.controls.append(row)
         self.page.update()
+
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
