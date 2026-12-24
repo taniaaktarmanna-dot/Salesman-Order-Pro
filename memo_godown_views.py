@@ -173,13 +173,6 @@ class MemoGodownMixin:
         qty_inputs = {}
         list_col = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=230)
 
-        def update_action_btn():
-            has_qty = any(v > 0 for v in qty_inputs.values())
-            action_btn.text = "Done" if has_qty else "Close"
-            action_btn.bgcolor = self.theme["ACCENT"] if has_qty else None
-            action_btn.color = "white" if has_qty else None
-            action_btn.update()
-
         def rebuild_list():
             q = search_q[0].strip().lower()
             list_col.controls.clear()
@@ -202,7 +195,6 @@ class MemoGodownMixin:
                                 qty_inputs.pop(pr_name, None)
                                 tf_ctrl.border_color = self.theme["BORDER_COLOR"]
                             tf_ctrl.update()
-                            update_action_btn()
                         return on_q_change
 
                     q_tf.on_change = make_qty_handler(pname, q_tf)
@@ -213,7 +205,7 @@ class MemoGodownMixin:
             search_q[0] = ev.control.value
             rebuild_list()
 
-        def on_action_click(ev):
+        def on_done_click(ev):
             to_add = {k: v for k, v in qty_inputs.items() if v > 0}
             if not to_add:
                 dlg.open = False
@@ -234,9 +226,8 @@ class MemoGodownMixin:
             self.show_shop_order_details(shop_name, target_date)
             self.show_snack(f"Added {len(to_add)} item(s) to memo!")
 
-        action_btn = ft.TextButton("Close", on_click=on_action_click)
         rebuild_list()
-        dlg = ft.AlertDialog(title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4), content_padding=ft.padding.symmetric(horizontal=16, vertical=8), actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8), title=ft.Text("Add Item to Memo", size=15, weight=ft.FontWeight.BOLD), content=ft.Column(tight=True, width=285, spacing=6, controls=[ft.TextField(hint_text="Search Products...", text_size=13, on_change=on_s_change), list_col]), actions=[action_btn])
+        dlg = ft.AlertDialog(title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4), content_padding=ft.padding.symmetric(horizontal=16, vertical=8), actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8), title=ft.Text("Add Item to Memo", size=15, weight=ft.FontWeight.BOLD), content=ft.Column(tight=True, width=285, spacing=6, controls=[ft.TextField(hint_text="Search Products...", text_size=13, on_change=on_s_change), list_col]), actions=[ft.ElevatedButton("Done", bgcolor=self.theme["ACCENT"], color="white", on_click=on_done_click)])
         self._open_overlay(dlg)
 
     def show_shop_order_details(self, shop_name, order_date=None):
@@ -345,9 +336,13 @@ class MemoGodownMixin:
                                         spacing=4,
                                         controls=[
                                             ft.Icon(ft.Icons.LOCATION_ON_OUTLINED, size=11, color=self.theme["TEXT_MUTED"]),
-                                            ft.Text(shop_addr, size=10.5, color=self.theme["TEXT_MUTED"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                                            ft.Text("•", size=10, color=self.theme["TEXT_MUTED"]),
-                                            ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, size=10, color=self.theme["TEXT_MUTED"]),
+                                            ft.Text(shop_addr, size=10.5, color=self.theme["TEXT_MUTED"], expand=True),
+                                        ],
+                                    ),
+                                    ft.Row(
+                                        spacing=4,
+                                        controls=[
+                                            ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, size=10.5, color=self.theme["TEXT_MUTED"]),
                                             ft.Text(target_date, size=10.5, color=self.theme["TEXT_MUTED"]),
                                         ],
                                     ),
