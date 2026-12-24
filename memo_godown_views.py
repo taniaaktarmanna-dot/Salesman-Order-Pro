@@ -1,7 +1,83 @@
 import flet as ft
+from datetime import datetime
+
 
 class MemoGodownMixin:
+    def _get_pending_delivery_dates(self):
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        self.cursor.execute(
+            """
+            SELECT o.order_date, COUNT(DISTINCT o.shop_name)
+            FROM orders o
+            WHERE o.order_date < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM delivered_orders d WHERE d.order_date = o.order_date
+              )
+            GROUP BY o.order_date
+            ORDER BY o.order_date ASC
+            """,
+            (today_str,),
+        )
+        return self.cursor.fetchall()
+
+    def _open_pending_deliveries_dialog(self, pending_rows):
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        def jump_to_date(d_str):
+            dlg.open = False
+            self.show_orders_list_screen(d_str)
+
+        rows_col = ft.Column(spacing=5, scroll=ft.ScrollMode.AUTO, height=210)
+        for p_date, s_cnt in pending_rows:
+            rows_col.controls.append(
+                ft.Container(
+                    padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                    bgcolor=self.theme["BG_COLOR"],
+                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                    border_radius=6,
+                    on_click=lambda ev, d=p_date: jump_to_date(d),
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        controls=[
+                            ft.Row(
+                                spacing=6,
+                                controls=[
+                                    ft.Icon(ft.Icons.PENDING_ACTIONS_ROUNDED, size=16, color=self.theme["WARNING"]),
+                                    ft.Text(p_date, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                                ],
+                            ),
+                            ft.Text(f"{s_cnt} Shops →", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
+                        ],
+                    ),
+                )
+            )
+
+        dlg = ft.AlertDialog(
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
+            title=ft.Text(f"Pending Deliveries ({len(pending_rows)})", size=15, weight=ft.FontWeight.BOLD),
+            content=ft.Column(
+                tight=True,
+                width=280,
+                spacing=6,
+                controls=[
+                    ft.Text("যেকোনো তারিখে চাপ দিয়ে ডেলিভারি কনফার্ম করুন:", size=11, color=self.theme["TEXT_MUTED"]),
+                    rows_col,
+                ],
+            ),
+            actions=[ft.TextButton("Close", on_click=close_dlg)],
+        )
+        self._open_overlay(dlg)
+
     def confirm_day_delivery(self, target_date):
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        if target_date >= today_str:
+            self.show_snack("আজকের অর্ডার আজকে ডেলিভারি কনফার্ম করা যাবে না! আগামীকাল থেকে কনফার্ম করতে পারবেন।", is_error=True)
+            return
+
         self.cursor.execute(
             "SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, COALESCE(discount, 0) FROM orders WHERE order_date=?",
             (target_date,),
@@ -96,6 +172,7 @@ class MemoGodownMixin:
         self.clear_body()
         self.update_nav_bar("Orders")
         target_date = self.orders_filter_date
+        today_str = datetime.now().strftime("%Y-%m-%d")
 
         self.cursor.execute(
             "SELECT shop_name, SUM(total_price), COUNT(id), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? GROUP BY shop_name ORDER BY id DESC",
@@ -106,6 +183,27 @@ class MemoGodownMixin:
         self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE order_date=?", (target_date,))
         is_delivered = (self.cursor.fetchone()[0] or 0) > 0
 
+        pending_rows = self._get_pending_delivery_dates()
+        pending_badge = ft.Container()
+        if pending_rows:
+            p_bg = "#451A03" if self.is_dark_mode else "#FEF3C7"
+            p_fg = "#FBBF24" if self.is_dark_mode else "#B45309"
+            pending_badge = ft.Container(
+                bgcolor=p_bg,
+                border=ft.border.all(1, self.theme["WARNING"]),
+                border_radius=10,
+                padding=ft.padding.symmetric(horizontal=7, vertical=1),
+                on_click=lambda e, pr=pending_rows: self._open_pending_deliveries_dialog(pr),
+                content=ft.Text(f"Pending {len(pending_rows)}", size=10, weight=ft.FontWeight.BOLD, color=p_fg),
+            )
+
+        if is_delivered:
+            deliv_bg = self.theme["ACCENT"]
+        elif target_date >= today_str:
+            deliv_bg = self.theme["TEXT_MUTED"]
+        else:
+            deliv_bg = self.theme["WARNING"]
+
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
             padding=ft.padding.symmetric(horizontal=14, vertical=8),
@@ -114,11 +212,18 @@ class MemoGodownMixin:
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Column(
-                        spacing=1,
+                        spacing=2,
                         expand=True,
                         controls=[
                             ft.Text(f"Total Orders ({len(shops)})", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                            ft.Text(f"Date: {target_date}", size=11, color=self.theme["TEXT_MUTED"]),
+                            ft.Row(
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Text(f"Date: {target_date}", size=11, color=self.theme["TEXT_MUTED"]),
+                                    pending_badge,
+                                ],
+                            ),
                         ],
                     ),
                     ft.Row(
@@ -126,7 +231,7 @@ class MemoGodownMixin:
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
                             ft.IconButton(icon=ft.Icons.CALENDAR_TODAY, icon_color="white", bgcolor=self.theme["SECONDARY"], icon_size=16, width=32, height=32, padding=0, tooltip=f"Select Date ({target_date})", on_click=lambda e, d=target_date: self.open_date_picker(d, lambda nd: self.show_orders_list_screen(nd))),
-                            ft.IconButton(icon=ft.Icons.LOCAL_SHIPPING_ROUNDED, icon_color="white", bgcolor=self.theme["ACCENT"] if is_delivered else self.theme["WARNING"], icon_size=16, width=32, height=32, padding=0, tooltip="Confirm Delivery (Send to Monthly Sales)", on_click=lambda e, d=target_date: self.confirm_day_delivery(d)),
+                            ft.IconButton(icon=ft.Icons.LOCAL_SHIPPING_ROUNDED, icon_color="white", bgcolor=deliv_bg, icon_size=16, width=32, height=32, padding=0, tooltip="Confirm Delivery (Next day onwards)", on_click=lambda e, d=target_date: self.confirm_day_delivery(d)),
                             ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=16, width=32, height=32, padding=0, tooltip="Print All Memos", on_click=lambda e, d=target_date: self.print_all_memos_for_date(d)),
                         ],
                     ),
