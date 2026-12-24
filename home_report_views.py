@@ -44,475 +44,507 @@ class HomeReportMixin:
                 ],
             ),
         )
+        self.cursor.execute("SELECT COUNT(DISTINCT shop_name), COALESCE(SUM(total_price), 0) FROM orders WHERE order_date=?", (today,))
+        t_shops, t_sub = self.cursor.fetchone()
+        self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE order_date=? GROUP BY shop_name)", (today,))
+        t_sales = max(0.0, t_sub - self.cursor.fetchone()[0])
 
-        self.cursor.execute(
-            """
-            SELECT
-                (SELECT SUM(total_price) FROM orders WHERE order_date=?),
-                (SELECT SUM(quantity) FROM orders WHERE order_date=?),
-                (SELECT COUNT(DISTINCT product_name) FROM orders WHERE order_date=?),
-                (SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE order_date=? GROUP BY shop_name)),
-                (SELECT SUM(total_price) FROM delivered_orders WHERE order_date LIKE ?),
-                (SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY order_date, shop_name))
-            """,
-            (today, today, today, today, f"{cur_month}%", f"{cur_month}%"),
-        )
-        res = self.cursor.fetchone()
-        raw_today_ord = res[0] or 0.0
-        today_qty = res[1] or 0
-        today_unique_prods = res[2] or 0
-        today_disc = res[3] or 0.0
-        raw_month_sales = res[4] or 0.0
-        month_disc = res[5] or 0.0
+        self.cursor.execute("SELECT COUNT(DISTINCT shop_name), COALESCE(SUM(total_price), 0) FROM delivered_orders WHERE order_date LIKE ?", (f"{cur_month}%",))
+        m_shops, m_sub = self.cursor.fetchone()
+        self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name, order_date)", (f"{cur_month}%",))
+        m_sales = max(0.0, m_sub - self.cursor.fetchone()[0])
 
-        today_ordered = max(0.0, raw_today_ord - today_disc)
-        total_month_sales = max(0.0, raw_month_sales - month_disc)
-        total_month_target = self.get_monthly_total_target()
-        icon_bg = "#0F172A" if self.is_dark_mode else self.theme["STRIP_BG"]
+        self.cursor.execute("SELECT COALESCE(SUM(CASE WHEN entry_type='DUE' THEN amount ELSE -amount END), 0) FROM due_ledger")
+        total_due = max(0.0, self.cursor.fetchone()[0] or 0.0)
 
-        def stat_card(title, val, accent_color, icon_name):
+        def stat_box(title, val_txt, accent_col, icon_name):
             return ft.Container(
                 expand=True,
-                padding=ft.padding.symmetric(horizontal=9, vertical=7),
                 bgcolor=self.theme["CARD_BG"],
                 border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-                border_radius=8,
-                content=ft.Row(
-                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                border_radius=12,
+                padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                content=ft.Column(
+                    spacing=3,
                     controls=[
-                        ft.Column(
-                            spacing=1,
-                            expand=True,
+                        ft.Row(
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                             controls=[
-                                ft.Text(title, size=10.5, color=self.theme["TEXT_MUTED"]),
-                                ft.Text(val, size=13.5, weight=ft.FontWeight.BOLD, color=accent_color),
+                                ft.Text(title, size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
+                                ft.Icon(icon_name, size=15, color=accent_col),
                             ],
                         ),
-                        ft.Container(
-                            width=28,
-                            height=28,
-                            border_radius=7,
-                            bgcolor=icon_bg,
-                            alignment=ft.alignment.center,
-                            content=ft.Icon(icon_name, size=16, color=accent_color),
-                        ),
+                        ft.Text(val_txt, size=16.5, weight=ft.FontWeight.BOLD, color=accent_col),
                     ],
                 ),
             )
 
         stats_grid = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15, vertical=1),
+            padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
-                spacing=5,
+                spacing=8,
                 controls=[
-                    ft.Row(
-                        spacing=8,
-                        controls=[
-                            stat_card("Today's Ordered", f"৳ {today_ordered:,.0f}", self.theme["SECONDARY"], ft.Icons.PAYMENTS_ROUNDED),
-                            stat_card("Total Sales", f"৳ {total_month_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP_ROUNDED),
-                        ],
-                    ),
-                    ft.Row(
-                        spacing=8,
-                        controls=[
-                            stat_card("Today's SKU", f"{today_qty} pcs ({today_unique_prods})", self.theme["WARNING"], ft.Icons.SHOPPING_BAG_ROUNDED),
-                            stat_card("Total Target's", f"৳ {total_month_target:,.0f}", self.theme["PRIMARY"], ft.Icons.TRACK_CHANGES_ROUNDED),
-                        ],
-                    ),
+                    ft.Row(spacing=8, controls=[stat_box("TODAY'S SALES", f"৳ {t_sales:,.0f}", self.theme["ACCENT"], ft.Icons.TRENDING_UP), stat_box("TODAY'S SHOPS", str(t_shops), self.theme["SECONDARY"], ft.Icons.STOREFRONT)]),
+                    ft.Row(spacing=8, controls=[stat_box("MONTHLY DELIVERED", f"৳ {m_sales:,.0f}", "#8B5CF6", ft.Icons.CALENDAR_MONTH), stat_box("MARKET DUE", f"৳ {total_due:,.0f}", self.theme["DANGER"], ft.Icons.ACCOUNT_BALANCE_WALLET)]),
                 ],
             ),
         )
-        rem_target = max(0.0, total_month_target - total_month_sales)
-        rem_days = self.get_remaining_working_days()
-        todays_target = (rem_target / rem_days) if rem_target > 0 else 0.0
-        if todays_target > 0:
-            today_pct = min(1.0, today_ordered / todays_target)
-        else:
-            today_pct = 1.0 if (total_month_target > 0 and rem_target <= 0) else 0.0
-        today_pct_int = int(today_pct * 100)
-
-        target_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15, vertical=1),
-            padding=ft.padding.symmetric(horizontal=10, vertical=7),
-            bgcolor=self.theme["CARD_BG"],
-            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-            border_radius=8,
-            content=ft.Column(
-                spacing=4,
-                controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Text(f"Today's Targets: ৳ {today_ordered:,.0f} / ৳ {todays_target:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                            ft.Text(f"{today_pct_int}%", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
-                        ],
-                    ),
-                    ft.ProgressBar(value=today_pct, height=7, color=self.theme["ACCENT"], bgcolor=self.theme["BTN_NEUTRAL"], border_radius=4),
-                ],
-            ),
-        )
-
-        month_pct = min(1.0, total_month_sales / total_month_target) if total_month_target > 0 else 0.0
-        month_pct_int = int(month_pct * 100)
-
-        order_target_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15, vertical=1),
-            padding=ft.padding.symmetric(horizontal=10, vertical=7),
-            bgcolor=self.theme["CARD_BG"],
-            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-            border_radius=8,
-            content=ft.Column(
-                spacing=4,
-                controls=[
-                    ft.Row(
-                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                        controls=[
-                            ft.Text(f"This Month Target's: ৳ {total_month_sales:,.0f} / ৳ {total_month_target:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                            ft.Text(f"{month_pct_int}%", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]),
-                        ],
-                    ),
-                    ft.ProgressBar(value=month_pct, height=7, color=self.theme["SECONDARY"], bgcolor=self.theme["BTN_NEUTRAL"], border_radius=4),
-                ],
-            ),
-        )
-
-        self.cursor.execute("SELECT product_name, SUM(quantity) as q FROM orders WHERE order_date=? GROUP BY product_name ORDER BY q DESC LIMIT 1", (today,))
-        top_prod = self.cursor.fetchone()
-        top_text = f"Top Item Today: {top_prod[0]} ({top_prod[1]} pcs)" if top_prod else "Top Item Today: None"
-
-        self.cursor.execute("SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1", (today,))
-        last_shop_row = self.cursor.fetchone()
-        if last_shop_row:
-            last_shop_name = last_shop_row[0]
-            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? AND shop_name=?", (today, last_shop_name))
-            l_row = self.cursor.fetchone()
-            last_shop_total = max(0.0, (l_row[0] or 0.0) - (l_row[1] or 0.0))
-            last_shop_text = f"Last Order Shop: {last_shop_name} (৳ {last_shop_total:,.0f})"
-        else:
-            last_shop_text = "Last Order Shop: No orders yet"
-
-        hl_title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-        highlights_card = ft.Container(
-            margin=ft.margin.symmetric(horizontal=15, vertical=1),
-            padding=ft.padding.symmetric(horizontal=10, vertical=7),
-            bgcolor=self.theme["CARD_BG"],
-            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-            border_radius=8,
-            content=ft.Column(
-                spacing=2,
-                controls=[
-                    ft.Text("Quick Highlights", size=12, weight=ft.FontWeight.BOLD, color=hl_title_fg),
-                    ft.Text(top_text, size=11.5, color=self.theme["TEXT_DARK"]),
-                    ft.Text(last_shop_text, size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
-                ],
-            ),
-        )
-
-        def card_action_btn(text, icon_name, icon_color, on_click):
+        def menu_btn(title, subtitle, icon_name, color_hex, click_fn):
             return ft.Container(
                 expand=True,
+                height=112,
                 bgcolor=self.theme["CARD_BG"],
-                border=ft.border.all(1.2, self.theme["BORDER_COLOR"]),
-                border_radius=8,
-                padding=ft.padding.symmetric(vertical=10, horizontal=6),
+                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                border_radius=12,
+                padding=ft.padding.symmetric(horizontal=8, vertical=6),
                 alignment=ft.alignment.center,
-                on_click=on_click,
-                content=ft.Row(spacing=6, alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Icon(icon_name, size=16, color=icon_color), ft.Text(text, color=self.theme["TEXT_DARK"], weight=ft.FontWeight.BOLD, size=11.5)]),
+                on_click=click_fn,
+                content=ft.Column(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=2,
+                    controls=[
+                        ft.Container(
+                            width=38,
+                            height=38,
+                            border_radius=10,
+                            bgcolor=f"{color_hex}18",
+                            alignment=ft.alignment.center,
+                            content=ft.Icon(icon_name, size=21, color=color_hex),
+                        ),
+                        ft.Text(title, size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                        ft.Text(subtitle, size=9.5, color=self.theme["TEXT_MUTED"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ],
+                ),
             )
 
-        primary_order_btn = ft.Container(
-            bgcolor=self.theme["ACCENT"],
-            border_radius=8,
-            padding=ft.padding.symmetric(vertical=10),
-            alignment=ft.alignment.center,
-            on_click=lambda e: self.show_order_screen(),
-            content=ft.Row(spacing=6, alignment=ft.MainAxisAlignment.CENTER, controls=[ft.Icon(ft.Icons.ADD_SHOPPING_CART_ROUNDED, color="white", size=18), ft.Text("Take New Order", color="white", weight=ft.FontWeight.BOLD, size=13)]),
-        )
-
-        actions_col = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15, vertical=2),
+        action_grid = ft.Container(
+            padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
-                spacing=6,
+                spacing=8,
                 controls=[
-                    primary_order_btn,
-                    ft.Row(spacing=8, controls=[card_action_btn("Manage Shops", ft.Icons.STORE_ROUNDED, self.theme["SECONDARY"], lambda e: self.show_manage_shops_screen()), card_action_btn("Manage Products", ft.Icons.CATEGORY_ROUNDED, self.theme["PRIMARY"], lambda e: self.show_manage_products_screen())]),
-                    ft.Row(spacing=8, controls=[card_action_btn("Monthly Report", ft.Icons.BAR_CHART_ROUNDED, "#7C3AED", lambda e: self.show_monthly_report_screen()), card_action_btn("Due Khata", ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, self.theme["DANGER"], lambda e: self.show_due_khata_screen())]),
+                    ft.Row(spacing=8, controls=[menu_btn("Manage Shops", "Add & edit shops", ft.Icons.STORE_MALL_DIRECTORY_ROUNDED, "#3B82F6", self.show_manage_shops_screen), menu_btn("Manage Products", "Prices & categories", ft.Icons.INVENTORY_2_ROUNDED, "#10B981", self.show_manage_products_screen)]),
+                    ft.Row(spacing=8, controls=[menu_btn("Monthly Report", "Sales & profit stats", ft.Icons.BAR_CHART_ROUNDED, "#8B5CF6", lambda e: self.show_monthly_report_screen()), menu_btn("Due Khata", "Track shop dues", ft.Icons.MENU_BOOK_ROUNDED, "#F59E0B", self.show_due_khata_screen)]),
                 ],
             ),
         )
 
-        self.body_area.controls.extend([hdr, stats_grid, target_card, order_target_card, highlights_card, actions_col])
+        self.body_area.controls.append(
+            ft.Column(
+                expand=True,
+                alignment=ft.MainAxisAlignment.SPACE_EVENLY,
+                controls=[hdr, stats_grid, action_grid],
+            )
+        )
         self.page.update()
-    def _open_month_picker(self, cur_month_str, on_select):
-        parts = cur_month_str.split("-")
-        y_init = parts[0] if len(parts) == 2 else datetime.now().strftime("%Y")
-        m_init = parts[1] if len(parts) == 2 else datetime.now().strftime("%m")
-        yr_tf = ft.TextField(label="Year (e.g. 2026)", value=y_init, width=110, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
-        mo_tf = ft.TextField(label="Month (01-12)", value=m_init, width=100, keyboard_type=ft.KeyboardType.NUMBER, text_size=13)
-
-        def pick_this_month(ev):
-            dlg.open = False
-            on_select(datetime.now().strftime("%Y-%m"))
-
-        def pick_last_month(ev):
-            first_day = datetime.now().replace(day=1)
-            dlg.open = False
-            on_select((first_day - timedelta(days=1)).strftime("%Y-%m"))
-
-        def apply_month(ev):
-            try:
-                chosen = datetime(int(yr_tf.value.strip()), int(mo_tf.value.strip()), 1).strftime("%Y-%m")
-                dlg.open = False
-                on_select(chosen)
-            except Exception:
-                self.show_snack("সঠিক বছর ও মাস দিন (যেমন 2026 এবং 12)!", is_error=True)
-
-        def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
-
-        dlg = ft.AlertDialog(
-            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
-            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-            title=ft.Text("Select Month", weight=ft.FontWeight.BOLD),
-            content=ft.Column(
-                tight=True,
-                spacing=10,
-                controls=[
-                    ft.Row(spacing=6, controls=[
-                        ft.Container(expand=True, bgcolor=self.theme["ACCENT"], border_radius=6, padding=ft.padding.symmetric(vertical=9), alignment=ft.alignment.center, on_click=pick_this_month, content=ft.Text("This Month", color="white", size=12, weight=ft.FontWeight.BOLD)),
-                        ft.Container(expand=True, bgcolor=self.theme["SECONDARY"], border_radius=6, padding=ft.padding.symmetric(vertical=9), alignment=ft.alignment.center, on_click=pick_last_month, content=ft.Text("Last Month", color="white", size=12, weight=ft.FontWeight.BOLD)),
-                    ]),
-                    ft.Row(spacing=8, controls=[yr_tf, mo_tf]),
-                ],
-            ),
-            actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_month)],
-        )
-        self._open_overlay(dlg)
-
-    def show_monthly_report_screen(self, selected_month=None, selected_tab=None):
+    def show_monthly_report_screen(self, selected_month=None, active_tab=None):
         if isinstance(selected_month, str):
             self.report_filter_month = selected_month
-        if isinstance(selected_tab, str):
-            self.report_tab = selected_tab
+        if active_tab in ("products", "shops"):
+            self.report_active_tab = active_tab
 
         self.clear_body()
-        m_prefix = self.report_filter_month
+        target_month = self.report_filter_month
+        cur_tab = getattr(self, "report_active_tab", "products")
 
-        self.cursor.execute("SELECT SUM(total_price), SUM(quantity), COUNT(DISTINCT shop_name), COUNT(DISTINCT order_date) FROM delivered_orders WHERE order_date LIKE ?", (f"{m_prefix}%",))
-        m_res = self.cursor.fetchone()
-        m_raw, m_qty, m_shops, m_days = m_res[0] or 0.0, m_res[1] or 0, m_res[2] or 0, m_res[3] or 0
-
-        self.cursor.execute("SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY order_date, shop_name)", (f"{m_prefix}%",))
-        m_disc = self.cursor.fetchone()[0] or 0.0
-        m_net = max(0.0, m_raw - m_disc)
+        self.cursor.execute("SELECT COUNT(DISTINCT order_date), COUNT(DISTINCT shop_name), COALESCE(SUM(quantity), 0), COALESCE(SUM(total_price), 0) FROM delivered_orders WHERE order_date LIKE ?", (f"{target_month}%",))
+        active_days, total_shops, total_qty, gross_sales = self.cursor.fetchone()
+        self.cursor.execute("SELECT COALESCE(SUM(d), 0) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name, order_date)", (f"{target_month}%",))
+        total_disc = self.cursor.fetchone()[0]
+        net_sales = max(0.0, gross_sales - total_disc)
 
         cost_map = {r[1]: (r[4] or 0.0) for r in self.cached_products}
-        self.cursor.execute("SELECT product_name, SUM(quantity) as q, SUM(total_price) FROM delivered_orders WHERE order_date LIKE ? GROUP BY product_name ORDER BY q DESC", (f"{m_prefix}%",))
-        top_prods = self.cursor.fetchall()
-        total_cost = sum((pq or 0) * cost_map.get(pn, 0.0) for pn, pq, _ in top_prods)
-        m_profit = m_net - total_cost
+        self.cursor.execute("SELECT product_name, COALESCE(SUM(quantity), 0) FROM delivered_orders WHERE order_date LIKE ? GROUP BY product_name", (f"{target_month}%",))
+        total_cost = sum(q * cost_map.get(p, 0.0) for p, q in self.cursor.fetchall())
+        net_profit = net_sales - total_cost
 
-        self.cursor.execute("SELECT shop_name, SUM(sub_t - disc_t) as net_s FROM (SELECT shop_name, order_date, SUM(total_price) as sub_t, MAX(COALESCE(discount, 0)) as disc_t FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name, order_date) GROUP BY shop_name ORDER BY net_s DESC", (f"{m_prefix}%",))
-        top_shops = self.cursor.fetchall()
+        self.cursor.execute("SELECT product_name, SUM(quantity) as t_qty, SUM(total_price) as t_amt FROM delivered_orders WHERE order_date LIKE ? GROUP BY product_name ORDER BY t_qty DESC", (f"{target_month}%",))
+        prod_rows = self.cursor.fetchall()
 
-        def print_monthly(ev=None):
-            lines = ["================================", "EasyOrder", f"MONTHLY SALES REPORT - {m_prefix}", "--------------------------------", f"Active Days: {m_days} days", f"Shops Covered: {m_shops} shops", f"Total Quantity: {m_qty} pcs", f"Net Monthly Sales: Tk.{m_net:,.0f}", "--------------------------------", "SELLING PRODUCTS:"]
-            for pn, pq, pt in top_prods:
-                lines.append(f"- {pn}: {pq} pcs (Tk.{pt:,.0f})")
+        self.cursor.execute("""
+            SELECT shop_name, COUNT(DISTINCT order_date), SUM(quantity),
+                   SUM(total_price) - COALESCE((SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM delivered_orders d2 WHERE d2.order_date LIKE ? AND d2.shop_name = delivered_orders.shop_name GROUP BY d2.order_date)), 0) as net_s
+            FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name ORDER BY net_s DESC
+        """, (f"{target_month}%", f"{target_month}%"))
+        shop_rows = self.cursor.fetchall()
+
+        def print_monthly_report(e=None):
+            if not prod_rows:
+                self.show_snack(f"No delivered orders found in {target_month}!", is_error=True)
+                return
+            lines = ["================================", "EasyOrder", f"MONTHLY SALES REPORT ({target_month})", f"Active Days: {active_days} | Shops: {total_shops}", f"Total Qty: {total_qty} pcs", f"Net Sales: Tk.{net_sales:,.0f}", f"Est. Net Profit: Tk.{net_profit:,.0f}", "--------------------------------", "PRODUCT-WISE SALES:"]
+            for idx, (pname, qty, amt) in enumerate(prod_rows, 1):
+                lines.append(f"{idx}. {pname}: {qty} pcs (Tk.{amt:,.0f})")
+            lines.append("--------------------------------")
+            lines.append("SHOP-WISE SALES:")
+            for idx, (sname, d_cnt, s_qty, s_net) in enumerate(shop_rows, 1):
+                lines.append(f"{idx}. {sname}: {d_cnt}d, {s_qty}pcs (Tk.{max(0.0, s_net):,.0f})")
             lines.append("================================\n\n\n")
             self.send_to_bluetooth_printer("\n".join(lines), title="Monthly Report")
 
-        drop_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
-        month_btn = ft.Container(
-            bgcolor=self.theme["BTN_NEUTRAL"],
-            padding=ft.padding.symmetric(horizontal=9, vertical=6),
-            border_radius=6,
-            on_click=lambda e: self._open_month_picker(m_prefix, lambda m: self.show_monthly_report_screen(selected_month=m)),
-            content=ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.CALENDAR_MONTH, size=14, color=drop_fg), ft.Text(m_prefix, size=12, weight=ft.FontWeight.BOLD, color=drop_fg)]),
-        )
+        cal_bg = "#1E3A8A" if self.is_dark_mode else "#E0F2FE"
+        cal_fg = "#38BDF8" if self.is_dark_mode else "#0284C7"
+        prt_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
+        prt_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
 
-        top_nav = ft.Container(
-            padding=ft.padding.symmetric(horizontal=15, vertical=7),
+        top_bar = ft.Container(
+            padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     self._back_btn(self.show_home_screen),
-                    ft.Text("Monthly Report", size=15, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                    ft.Row(spacing=4, controls=[month_btn, ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=18, width=34, height=34, on_click=print_monthly)]),
+                    ft.Text("Monthly Report", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Row(
+                        spacing=6,
+                        controls=[
+                            ft.Container(width=34, height=34, border_radius=9, bgcolor=cal_bg, alignment=ft.alignment.center, tooltip=f"Select Month ({target_month})", on_click=lambda e, m=target_month: self.open_month_picker(m, lambda nm: self.show_monthly_report_screen(nm, cur_tab)), content=ft.Icon(ft.Icons.CALENDAR_MONTH_ROUNDED, color=cal_fg, size=18)),
+                            ft.Container(width=34, height=34, border_radius=9, bgcolor=prt_bg, alignment=ft.alignment.center, tooltip="Print Monthly Report", on_click=print_monthly_report, content=ft.Icon(ft.Icons.PRINT_ROUNDED, color=prt_fg, size=18)),
+                        ],
+                    ),
                 ],
             ),
         )
+        def mini_stat(lbl, val, col):
+            pill_bg = "#0F172A" if self.is_dark_mode else "#F8FAFC"
+            return ft.Container(
+                expand=True,
+                bgcolor=pill_bg,
+                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                border_radius=8,
+                padding=ft.padding.symmetric(horizontal=4, vertical=4),
+                content=ft.Column(
+                    spacing=1,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Text(lbl, size=9.5, color=self.theme["TEXT_MUTED"]),
+                        ft.Text(val, size=11, weight=ft.FontWeight.BOLD, color=col, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                    ],
+                ),
+            )
 
         summary_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
-            padding=12,
+            padding=11,
             bgcolor=self.theme["CARD_BG"],
-            border=ft.border.all(1.5, "#7C3AED"),
-            border_radius=10,
+            border=ft.border.all(1.5, "#8B5CF6"),
+            border_radius=12,
             content=ft.Column(
-                spacing=6,
+                spacing=8,
                 controls=[
-                    ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text("Net Monthly Sales:", size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]), ft.Text(f"৳ {m_net:,.0f}", size=18, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])]),
-                    ft.Divider(height=1, color=self.theme["BORDER_COLOR"]),
-                    ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(f"Days: {m_days}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"Shops: {m_shops}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"]), ft.Text(f"Qty: {m_qty}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["WARNING"]), ft.Text(f"Profit: ৳{m_profit:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color="#10B981")]),
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        controls=[
+                            ft.Column(spacing=1, controls=[ft.Text("Net Monthly Sales", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]), ft.Text(f"Month: {target_month}", size=10, color="#8B5CF6", weight=ft.FontWeight.W_600)]),
+                            ft.Text(f"৳ {net_sales:,.0f}", size=20, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=5,
+                        controls=[
+                            mini_stat("Days", str(active_days), self.theme["TEXT_DARK"]),
+                            mini_stat("Shops", str(total_shops), self.theme["SECONDARY"]),
+                            mini_stat("Qty", str(total_qty), "#D97706"),
+                            mini_stat("Profit", f"৳{net_profit:,.0f}", self.theme["ACCENT"] if net_profit >= 0 else self.theme["DANGER"]),
+                        ],
+                    ),
                 ],
             ),
         )
 
-        is_prod_tab = self.report_tab == "products"
         tab_bar = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=3,
             bgcolor=self.theme["BTN_NEUTRAL"],
-            border_radius=8,
+            border_radius=10,
             content=ft.Row(
                 spacing=4,
                 controls=[
-                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7, horizontal=4), border_radius=6, alignment=ft.alignment.center, bgcolor=self.theme["PRIMARY"] if is_prod_tab else "transparent", on_click=lambda e: self.show_monthly_report_screen(selected_tab="products"), content=ft.Text("Total Selling products", size=11, weight=ft.FontWeight.BOLD, color="white" if is_prod_tab else self.theme["TEXT_DARK"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)),
-                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7, horizontal=4), border_radius=6, alignment=ft.alignment.center, bgcolor=self.theme["PRIMARY"] if not is_prod_tab else "transparent", on_click=lambda e: self.show_monthly_report_screen(selected_tab="shops"), content=ft.Text("Total Orders Shop", size=11, weight=ft.FontWeight.BOLD, color="white" if not is_prod_tab else self.theme["TEXT_DARK"], text_align=ft.TextAlign.CENTER, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)),
+                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7), border_radius=8, bgcolor=self.theme["PRIMARY"] if cur_tab == "products" else "transparent", alignment=ft.alignment.center, on_click=lambda e: self.show_monthly_report_screen(target_month, "products"), content=ft.Text("Total Selling products", size=11.5, weight=ft.FontWeight.BOLD, color="white" if cur_tab == "products" else self.theme["TEXT_DARK"])),
+                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7), border_radius=8, bgcolor=self.theme["PRIMARY"] if cur_tab == "shops" else "transparent", alignment=ft.alignment.center, on_click=lambda e: self.show_monthly_report_screen(target_month, "shops"), content=ft.Text("Total Orders Shop", size=11.5, weight=ft.FontWeight.BOLD, color="white" if cur_tab == "shops" else self.theme["TEXT_DARK"])),
                 ],
             ),
         )
 
-        self.frozen_top.controls.extend([top_nav, summary_card, tab_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-        if not top_prods and not top_shops:
-            self.body_area.controls.append(self._empty_state_card(ft.Icons.BAR_CHART_ROUNDED, f"No Delivered Sales in {m_prefix}", "Confirm deliveries from Orders page to see monthly sales report."))
-            self.page.update()
-            return
+        self.frozen_top.controls.extend([top_bar, summary_card, tab_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
 
-        if is_prod_tab:
-            for idx, (pn, pq, pt) in enumerate(top_prods, start=1):
-                self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=2), padding=ft.padding.symmetric(horizontal=12, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(f"{idx}. {pn}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Text(f"{pq} pcs | ৳{pt:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
+        def rank_pill(idx):
+            colors = {1: ("#D97706", "#FEF3C7"), 2: ("#475569", "#E2E8F0"), 3: ("#B45309", "#FFEDD5")}
+            fg, bg = colors.get(idx, (self.theme["TEXT_MUTED"], self.theme["BG_COLOR"]))
+            return ft.Container(width=24, height=24, border_radius=7, bgcolor=bg, alignment=ft.alignment.center, content=ft.Text(str(idx), size=11, weight=ft.FontWeight.BOLD, color=fg))
+
+        if cur_tab == "products":
+            if not prod_rows:
+                self.body_area.controls.append(self._empty_state_card(ft.Icons.BAR_CHART_ROUNDED, f"No Delivered Sales in {target_month}", "Confirm delivery from Orders screen to generate report."))
+            else:
+                for idx, (pname, qty, amt) in enumerate(prod_rows, 1):
+                    self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=9), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Text(f"{qty} pcs | ৳{amt:,.0f}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
         else:
-            for idx, (sn, st) in enumerate(top_shops, start=1):
-                self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=2), padding=ft.padding.symmetric(horizontal=12, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(f"{idx}. {sn}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Text(f"৳ {st:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"])])))
-
+            if not shop_rows:
+                self.body_area.controls.append(self._empty_state_card(ft.Icons.STORE_ROUNDED, f"No Shop Sales in {target_month}", "Delivered shop orders will appear ranked here."))
+            else:
+                for idx, (sname, d_cnt, s_qty, s_net) in enumerate(shop_rows, 1):
+                    self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), self._shop_avatar(sname, size=30), ft.Column(spacing=1, expand=True, controls=[ft.Text(sname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{d_cnt} orders • {s_qty} pcs", size=10.5, color=self.theme["TEXT_MUTED"])]), ft.Text(f"৳ {max(0.0, s_net):,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
         self.page.update()
-    def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone="", preset_amount="", preset_note=""):
-        self.cursor.execute("SELECT DISTINCT shop_name, COALESCE(shop_phone, '') FROM due_ledger ORDER BY shop_name")
-        due_phone_map = {r[0]: r[1] for r in self.cursor.fetchall()}
-        for _, sname, sphone, _, _ in self.cached_shops:
-            if sname not in due_phone_map:
-                due_phone_map[sname] = sphone or ""
+    def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone="", preset_amount="", preset_note="", lock_shop=False):
+        sel_type = [default_type]
+        field_fill = "#0F172A" if self.is_dark_mode else "#F8FAFC"
+        tf_shop = ft.TextField(hint_text="SHOP NAME", value=preset_shop, read_only=lock_shop, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        tf_amt = ft.TextField(hint_text="Amount (৳) *", value=preset_amount, keyboard_type=ft.KeyboardType.NUMBER, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        tf_note = ft.TextField(hint_text="Note (যেমন: চাল ও তেলের বাকি)", value=preset_note, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        suggest_box = ft.Column(spacing=2)
 
-        entry_type = [default_type]
-        suggest_col = ft.Column(spacing=3)
-
-        def on_due_shop_change(ev):
-            typed = (ev.control.value or "").strip().lower()
-            suggest_col.controls.clear()
-            if typed:
-                for m_name, m_phone in [(k, v) for k, v in due_phone_map.items() if typed in k.lower()][:4]:
-                    suggest_col.controls.append(ft.Container(padding=6, bgcolor=self.theme["STRIP_BG"], border_radius=4, on_click=lambda e, n=m_name: fill_due_shop(n), content=ft.Text(f"→ {m_name}" + (f" ({m_phone})" if m_phone else ""), size=11, weight=ft.FontWeight.BOLD, color="white" if self.is_dark_mode else self.theme["PRIMARY"])))
+        def on_shop_type(ev):
+            if lock_shop:
+                return
+            q = ev.control.value.strip().lower()
+            suggest_box.controls.clear()
+            if q:
+                for r in [x for x in self.cached_shops if q in x[1].lower()][:3]:
+                    suggest_box.controls.append(ft.Container(padding=6, bgcolor=self.theme["STRIP_BG"], border_radius=6, on_click=lambda e, n=r[1]: pick_s(n), content=ft.Text(f"→ {r[1]}", size=11, weight=ft.FontWeight.BOLD, color=self.theme["PRIMARY"])))
             self.page.update()
 
-        def fill_due_shop(name_val):
-            shop_tf.value = name_val
-            suggest_col.controls.clear()
+        def pick_s(n):
+            tf_shop.value = n
+            suggest_box.controls.clear()
             self.page.update()
 
-        shop_tf = ft.TextField(label="SHOP NAME", value=preset_shop, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4), on_change=on_due_shop_change)
-        amt_tf = ft.TextField(label="Amount (৳) *", value=str(preset_amount) if preset_amount else "", keyboard_type=ft.KeyboardType.NUMBER, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
-        note_tf = ft.TextField(label="Note (যেমন: চাল ও তেলের বাকি)", value=preset_note, text_size=12, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
-        btn_due = ft.Container(expand=True, padding=ft.padding.symmetric(vertical=8), border_radius=6, alignment=ft.alignment.center, bgcolor=self.theme["DANGER"] if entry_type[0] == "DUE" else self.theme["BTN_NEUTRAL"], content=ft.Text("+ বাকি (Due)", size=12, weight=ft.FontWeight.BOLD, color="white" if entry_type[0] == "DUE" else self.theme["TEXT_DARK"]))
-        btn_pay = ft.Container(expand=True, padding=ft.padding.symmetric(vertical=8), border_radius=6, alignment=ft.alignment.center, bgcolor=self.theme["ACCENT"] if entry_type[0] == "PAY" else self.theme["BTN_NEUTRAL"], content=ft.Text("- জমা (Receive)", size=12, weight=ft.FontWeight.BOLD, color="white" if entry_type[0] == "PAY" else self.theme["TEXT_DARK"]))
+        tf_shop.on_change = on_shop_type
+        btn_due = ft.Container(expand=True, height=36, border_radius=8, alignment=ft.alignment.center, content=ft.Text("+ বাকি (Due)", size=12, weight=ft.FontWeight.BOLD))
+        btn_paid = ft.Container(expand=True, height=36, border_radius=8, alignment=ft.alignment.center, content=ft.Text("- জমা (Receive)", size=12, weight=ft.FontWeight.BOLD))
 
-        def switch_type(new_t):
-            entry_type[0] = new_t
-            btn_due.bgcolor = self.theme["DANGER"] if new_t == "DUE" else self.theme["BTN_NEUTRAL"]
-            btn_due.content.color = "white" if new_t == "DUE" else self.theme["TEXT_DARK"]
-            btn_pay.bgcolor = self.theme["ACCENT"] if new_t == "PAY" else self.theme["BTN_NEUTRAL"]
-            btn_pay.content.color = "white" if new_t == "PAY" else self.theme["TEXT_DARK"]
-            self.page.update()
+        def sync_type_btns(update_ui=True):
+            is_d = sel_type[0] == "DUE"
+            btn_due.bgcolor = self.theme["DANGER"] if is_d else self.theme["BTN_NEUTRAL"]
+            btn_due.content.color = "white" if is_d else self.theme["TEXT_DARK"]
+            btn_paid.bgcolor = self.theme["ACCENT"] if not is_d else self.theme["BTN_NEUTRAL"]
+            btn_paid.content.color = "white" if not is_d else self.theme["TEXT_DARK"]
+            if update_ui:
+                self.page.update()
 
-        btn_due.on_click = lambda e: switch_type("DUE")
-        btn_pay.on_click = lambda e: switch_type("PAY")
+        btn_due.on_click = lambda e: (sel_type.__setitem__(0, "DUE"), sync_type_btns())
+        btn_paid.on_click = lambda e: (sel_type.__setitem__(0, "PAID"), sync_type_btns())
+        sync_type_btns(update_ui=False)
 
         def save_entry(ev):
-            s_val, raw_amt, n_val = shop_tf.value.strip(), amt_tf.value.strip(), note_tf.value.strip()
-            if not s_val or not raw_amt:
-                self.show_snack("দোকানের নাম ও টাকার পরিমাণ দিন!", is_error=True)
+            sname, amt_s, note_s = tf_shop.value.strip(), tf_amt.value.strip(), tf_note.value.strip()
+            if not sname or not amt_s:
+                self.show_snack("দোকানের নাম ও টাকার পরিমাণ লিখুন!", is_error=True)
                 return
             try:
-                val = float(raw_amt)
+                val = float(amt_s)
                 if val <= 0:
                     raise ValueError()
             except ValueError:
                 self.show_snack("সঠিক টাকার পরিমাণ লিখুন!", is_error=True)
                 return
-            ph = preset_phone or due_phone_map.get(s_val, "")
-            stamp = datetime.now().strftime("%Y-%m-%d %I:%M %p")
-            self.cursor.execute("INSERT INTO due_ledger (shop_name, shop_phone, entry_type, amount, note, entry_date) VALUES (?, ?, ?, ?, ?, ?)", (s_val, ph, entry_type[0], val, n_val, stamp))
+            sphone = preset_phone
+            if not sphone:
+                for r in self.cached_shops:
+                    if r[1].lower() == sname.lower() and r[2]:
+                        sphone = r[2]
+                        break
+            today = datetime.now().strftime("%Y-%m-%d")
+            self.cursor.execute("INSERT INTO due_ledger (shop_name, shop_phone, entry_type, amount, note, entry_date) VALUES (?, ?, ?, ?, ?, ?)", (sname, sphone, sel_type[0], val, note_s, today))
             self.conn.commit()
             dlg.open = False
             self.show_due_khata_screen()
-            self.show_snack("বাকি খাতায় হিসাব সেভ হয়েছে!")
+            self.show_snack("বাকি এন্ট্রি সেভ হয়েছে!" if sel_type[0] == "DUE" else "জমা এন্ট্রি সেভ হয়েছে!")
 
         def close_dlg(ev):
             dlg.open = False
             self.page.update()
 
+        save_btn = ft.Container(height=36, padding=ft.padding.symmetric(horizontal=18), bgcolor=self.theme["PRIMARY"], border_radius=8, alignment=ft.alignment.center, on_click=save_entry, content=ft.Text("Save", color="white", size=13, weight=ft.FontWeight.BOLD))
         dlg = ft.AlertDialog(
-            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
-            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
-            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
-            title=ft.Text("বাকি / জমা এন্ট্রি", weight=ft.FontWeight.BOLD),
-            content=ft.Column(tight=True, width=290, spacing=8, controls=[ft.Row(spacing=6, controls=[btn_due, btn_pay]), shop_tf, suggest_col, amt_tf, note_tf]),
-            actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Save", bgcolor=self.theme["PRIMARY"], color="white", on_click=save_entry)],
+            title_padding=ft.padding.only(left=16, right=16, top=14, bottom=6),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=6),
+            actions_padding=ft.padding.only(left=16, right=16, top=6, bottom=12),
+            title=ft.Row(spacing=6, controls=[ft.Icon(ft.Icons.EDIT_NOTE_ROUNDED, color=self.theme["PRIMARY"], size=22), ft.Text("বাকি / জমা এন্ট্রি", size=16, weight=ft.FontWeight.BOLD)]),
+            content=ft.Column(tight=True, width=285, spacing=8, controls=[ft.Row(spacing=6, controls=[btn_due, btn_paid]), tf_shop, suggest_box, tf_amt, tf_note]),
+            actions=[ft.TextButton("Cancel", on_click=close_dlg), save_btn],
         )
         self._open_overlay(dlg)
+    def show_due_khata_screen(self, e=None):
+        self.clear_body()
+        self.cursor.execute("SELECT shop_name, MAX(COALESCE(shop_phone, '')), SUM(CASE WHEN entry_type='DUE' THEN amount ELSE 0 END) as tot_due, SUM(CASE WHEN entry_type='PAID' THEN amount ELSE 0 END) as tot_paid FROM due_ledger GROUP BY shop_name ORDER BY (tot_due - tot_paid) DESC, MAX(id) DESC")
+        rows = self.cursor.fetchall()
+        total_market_due = sum(max(0.0, (r[2] or 0.0) - (r[3] or 0.0)) for r in rows)
+        due_shops_count = sum(1 for r in rows if ((r[2] or 0.0) - (r[3] or 0.0)) > 0.5)
 
+        add_bg = "#450A0A" if self.is_dark_mode else "#FEE2E2"
+        top_bar = ft.Container(
+            padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    self._back_btn(self.show_home_screen),
+                    ft.Text("Due Khata", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                    ft.Container(width=34, height=34, border_radius=9, bgcolor=add_bg, alignment=ft.alignment.center, tooltip="নতুন বাকি এন্ট্রি", on_click=lambda ev: self.open_due_entry_dialog("DUE"), content=ft.Icon(ft.Icons.POST_ADD_ROUNDED, color=self.theme["DANGER"], size=20)),
+                ],
+            ),
+        )
+
+        pill_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
+        pill_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
+        wallet_bg = "#450A0A" if self.is_dark_mode else "#FEE2E2"
+        summary_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15, vertical=4),
+            padding=12,
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1.5, self.theme["DANGER"]),
+            border_radius=12,
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=10,
+                controls=[
+                    ft.Container(width=42, height=42, border_radius=11, bgcolor=wallet_bg, alignment=ft.alignment.center, content=ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, color=self.theme["DANGER"], size=22)),
+                    ft.Column(spacing=2, expand=True, controls=[ft.Text("মোট মার্কেট পাওনা (Total Due)", size=11, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]), ft.Text(f"৳ {total_market_due:,.0f}", size=21, weight=ft.FontWeight.BOLD, color=self.theme["DANGER"])]),
+                    ft.Container(padding=ft.padding.symmetric(horizontal=9, vertical=4), border_radius=12, bgcolor=pill_bg, content=ft.Text(f"{due_shops_count} টি দোকানে বাকি", size=10.5, weight=ft.FontWeight.BOLD, color=pill_fg)),
+                ],
+            ),
+        )
+
+        self.frozen_top.controls.extend([top_bar, summary_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        if not rows:
+            self.body_area.controls.append(self._empty_state_card(ft.Icons.MENU_BOOK_ROUNDED, "কোনো বাকি খাতা নেই", "উপরের লাল আইকনে চাপ দিয়ে অথবা অর্ডার মেমো থেকে বাকি যুক্ত করুন।"))
+            self.page.update()
+            return
+
+        rec_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
+        for sname, sphone, t_due, t_paid in rows:
+            bal = (t_due or 0.0) - (t_paid or 0.0)
+            is_clear = bal <= 0.5
+            bal_txt = "পরিশোধিত (Clear)" if is_clear else f"বাকি: ৳ {bal:,.0f}"
+            sub_txt = f"মোট বাকি: ৳{t_due:,.0f} • জমা: ৳{t_paid:,.0f}"
+            self.body_area.controls.append(
+                ft.Container(
+                    margin=ft.margin.symmetric(horizontal=15, vertical=3),
+                    padding=ft.padding.symmetric(horizontal=10, vertical=9),
+                    bgcolor=self.theme["CARD_BG"],
+                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                    border_radius=10,
+                    on_click=lambda ev, s=sname, p=sphone: self.show_shop_due_history(s, p),
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        spacing=8,
+                        controls=[
+                            self._shop_avatar(sname, size=36),
+                            ft.Column(spacing=2, expand=True, controls=[ft.Text(sname, size=13.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(bal_txt, size=12, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"] if is_clear else self.theme["DANGER"]), ft.Text(sub_txt, size=10, color=self.theme["TEXT_MUTED"])]),
+                            ft.Container(
+                                bgcolor=rec_bg,
+                                border=ft.border.all(1, self.theme["ACCENT"]),
+                                border_radius=8,
+                                padding=ft.padding.symmetric(horizontal=10, vertical=6),
+                                on_click=lambda ev, s=sname, p=sphone, b=max(0.0, bal): self.open_due_entry_dialog("PAID", preset_shop=s, preset_phone=p, preset_amount=f"{b:g}" if b > 0 else "", lock_shop=True),
+                                content=ft.Row(spacing=3, controls=[ft.Icon(ft.Icons.ADD_CARD_ROUNDED, color=self.theme["ACCENT"], size=14), ft.Text("জমা", color=self.theme["ACCENT"], size=11.5, weight=ft.FontWeight.BOLD)]),
+                            ),
+                        ],
+                    ),
+                )
+            )
+        self.page.update()
     def show_shop_due_history(self, shop_name, shop_phone=""):
         self.clear_body()
         self.cursor.execute("SELECT id, entry_type, amount, note, entry_date FROM due_ledger WHERE shop_name=? ORDER BY id DESC", (shop_name,))
         entries = self.cursor.fetchall()
         tot_due = sum(r[2] for r in entries if r[1] == "DUE")
-        tot_pay = sum(r[2] for r in entries if r[1] == "PAY")
-        net_due = max(0.0, tot_due - tot_pay)
+        tot_paid = sum(r[2] for r in entries if r[1] == "PAID")
+        bal = max(0.0, tot_due - tot_paid)
 
-        def print_due_statement(ev=None):
-            lines = ["================================", "EasyOrder", "DUE KHATA STATEMENT", f"Shop: {shop_name}", f"Phone: {shop_phone or 'N/A'}", "--------------------------------"]
-            for _, etype, amt, note, edate in entries:
-                lines.append(f"{edate[:10]} | {'+DUE' if etype == 'DUE' else '-PAID'}: Tk.{amt:,.0f}{f' ({note})' if note else ''}")
-            lines.extend(["--------------------------------", f"Total Due: Tk.{tot_due:,.0f}", f"Total Paid: Tk.{tot_pay:,.0f}", f"NET DUE BALANCE: Tk.{net_due:,.0f}", "================================\n\n\n"])
+        def print_due_statement(e=None):
+            lines = ["================================", "EasyOrder", "DUE KHATA STATEMENT", f"Shop: {shop_name}", f"Phone: {shop_phone or 'N/A'}", "--------------------------------", f"Total Due:  Tk.{tot_due:,.0f}", f"Total Paid: Tk.{tot_paid:,.0f}", f"NET DUE:    Tk.{bal:,.0f}", "--------------------------------", "RECENT TRANSACTIONS:"]
+            for _, etype, amt, note, edate in entries[:15]:
+                sign = "+" if etype == "DUE" else "-"
+                lines.append(f"{edate} | {sign}Tk.{amt:,.0f} ({note or etype})")
+            lines.append("================================\n\n\n")
             self.send_to_bluetooth_printer("\n".join(lines), title="Due Statement")
 
-        top_bar = ft.Container(padding=ft.padding.symmetric(horizontal=15, vertical=6), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._back_btn(self.show_due_khata_screen), ft.Text(shop_name, size=15, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.CALL, icon_color="white", bgcolor=self.theme["ACCENT"], icon_size=17, width=34, height=34, on_click=lambda e: self._call_shop(shop_phone)), ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=17, width=34, height=34, on_click=print_due_statement)])]))
-        bal_card = ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=4), padding=10, bgcolor=self.theme["CARD_BG"], border=ft.border.all(1.5, self.theme["DANGER"]), border_radius=8, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(f"মোট বাকি: ৳{tot_due:,.0f} | জমা: ৳{tot_pay:,.0f}", size=11, color=self.theme["TEXT_MUTED"]), ft.Text(f"বর্তমান নিট বাকি: ৳ {net_due:,.0f}", size=14, weight=ft.FontWeight.BOLD, color=self.theme["DANGER"])]), ft.Row(spacing=4, controls=[ft.Container(bgcolor=self.theme["DANGER"], border_radius=6, padding=ft.padding.symmetric(horizontal=9, vertical=7), on_click=lambda e: self.open_due_entry_dialog("DUE", shop_name, shop_phone), content=ft.Text("+ বাকি", color="white", size=11.5, weight=ft.FontWeight.BOLD)), ft.Container(bgcolor=self.theme["ACCENT"], border_radius=6, padding=ft.padding.symmetric(horizontal=9, vertical=7), on_click=lambda e: self.open_due_entry_dialog("PAY", shop_name, shop_phone), content=ft.Text("- জমা", color="white", size=11.5, weight=ft.FontWeight.BOLD))])]))
+        def delete_shop_due_account(e=None):
+            def do_del():
+                self.cursor.execute("DELETE FROM due_ledger WHERE shop_name=?", (shop_name,))
+                self.conn.commit()
+                self.show_due_khata_screen()
+                self.show_snack(f"{shop_name} এর বাকি খাতা মুছে ফেলা হয়েছে!")
 
-        self.frozen_top.controls.extend([top_bar, bal_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-        for did, etype, amt, note, edate in entries:
-            is_due = etype == "DUE"
-            self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=12, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(f"{'বাকি (Due)' if is_due else 'জমা (Received)'}: ৳ {amt:,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["DANGER"] if is_due else self.theme["ACCENT"]), ft.Text(f"{edate} {('• ' + note) if note else ''}", size=11, color=self.theme["TEXT_MUTED"])]), ft.IconButton(icon=ft.Icons.DELETE, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=15, width=30, height=30, on_click=lambda e, i=did, s=shop_name, p=shop_phone: self.delete_due_entry(i, s, p))])))
-        self.page.update()
+            self.show_confirm_dialog("খাতা ডিলিট", f"{shop_name} এর সব বাকি ও জমার হিসাব মুছে ফেলবেন?", do_del)
 
-    def delete_due_entry(self, did, shop_name, shop_phone):
-        def do_del():
-            self.cursor.execute("DELETE FROM due_ledger WHERE id=?", (did,))
-            self.conn.commit()
-            self.show_shop_due_history(shop_name, shop_phone)
-        self.show_confirm_dialog("Confirm Delete", "এই বাকি/জমা এন্ট্রিটি মুছে ফেলবেন?", do_del)
+        call_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
+        prt_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
+        prt_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
+        del_bg = "#450A0A" if self.is_dark_mode else "#FEE2E2"
 
-    def show_due_khata_screen(self, e=None):
-        self.clear_body()
-        self.cursor.execute("SELECT shop_name, MAX(COALESCE(shop_phone, '')), SUM(CASE WHEN entry_type='DUE' THEN amount ELSE 0 END) as tot_due, SUM(CASE WHEN entry_type='PAY' THEN amount ELSE 0 END) as tot_pay FROM due_ledger GROUP BY shop_name ORDER BY (tot_due - tot_pay) DESC, shop_name ASC")
-        shop_rows = self.cursor.fetchall()
-        total_market_due = sum(max(0.0, (r[2] or 0.0) - (r[3] or 0.0)) for r in shop_rows)
-        active_due_shops = sum(1 for r in shop_rows if ((r[2] or 0.0) - (r[3] or 0.0)) > 0)
+        top_bar = ft.Container(
+            padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                controls=[
+                    self._back_btn(self.show_due_khata_screen),
+                    ft.Row(
+                        spacing=6,
+                        controls=[
+                            ft.Container(width=32, height=32, border_radius=8, bgcolor=call_bg, alignment=ft.alignment.center, tooltip="Call Shop", on_click=lambda e: self._call_shop(shop_phone), content=ft.Icon(ft.Icons.CALL_ROUNDED, color=self.theme["ACCENT"], size=16)),
+                            ft.Container(width=32, height=32, border_radius=8, bgcolor=prt_bg, alignment=ft.alignment.center, tooltip="Print Statement", on_click=print_due_statement, content=ft.Icon(ft.Icons.PRINT_ROUNDED, color=prt_fg, size=16)),
+                            ft.Container(width=32, height=32, border_radius=8, bgcolor=del_bg, alignment=ft.alignment.center, tooltip="Delete Shop Ledger", on_click=delete_shop_due_account, content=ft.Icon(ft.Icons.DELETE_OUTLINE_ROUNDED, color=self.theme["DANGER"], size=17)),
+                        ],
+                    ),
+                ],
+            ),
+        )
 
-        top_nav = ft.Container(padding=ft.padding.symmetric(horizontal=15, vertical=7), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, spacing=8, controls=[self._back_btn(self.show_home_screen), ft.Text("Due Khata", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True, text_align=ft.TextAlign.CENTER), ft.IconButton(icon=ft.Icons.MENU_BOOK_ROUNDED, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=20, tooltip="বাকি / জমা এন্ট্রি", on_click=lambda e: self.open_due_entry_dialog("DUE"))]))
-        summary_strip = ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=14, vertical=10), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1.5, self.theme["DANGER"]), border_radius=8, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, controls=[ft.Text("মোট মার্কেট পাওনা (Total Due)", size=11, color=self.theme["TEXT_MUTED"]), ft.Text(f"৳ {total_market_due:,.0f}", size=18, weight=ft.FontWeight.BOLD, color=self.theme["DANGER"])]), ft.Text(f"{active_due_shops} টি দোকানে বাকি", size=12, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"])]))
+        info_card = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15, vertical=4),
+            padding=11,
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1.2, self.theme["BORDER_COLOR"]),
+            border_radius=12,
+            content=ft.Column(
+                spacing=8,
+                controls=[
+                    ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        controls=[
+                            self._shop_avatar(shop_name, size=36),
+                            ft.Column(spacing=1, expand=True, controls=[ft.Text(shop_name, size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"Phone: {shop_phone or 'N/A'}", size=11, color=self.theme["TEXT_MUTED"])]),
+                            ft.Column(spacing=1, horizontal_alignment=ft.CrossAxisAlignment.END, controls=[ft.Text("বর্তমান বাকি", size=10, color=self.theme["TEXT_MUTED"]), ft.Text(f"৳ {bal:,.0f}", size=17, weight=ft.FontWeight.BOLD, color=self.theme["DANGER"] if bal > 0 else self.theme["ACCENT"])]),
+                        ],
+                    ),
+                    ft.Row(
+                        spacing=8,
+                        controls=[
+                            ft.Container(expand=True, height=36, bgcolor=self.theme["DANGER"], border_radius=8, alignment=ft.alignment.center, on_click=lambda e: self.open_due_entry_dialog("DUE", preset_shop=shop_name, preset_phone=shop_phone, lock_shop=True), content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=4, controls=[ft.Icon(ft.Icons.ADD_CIRCLE_OUTLINE, color="white", size=15), ft.Text("+ বাকি যোগ", color="white", size=12, weight=ft.FontWeight.BOLD)])),
+                            ft.Container(expand=True, height=36, bgcolor=self.theme["ACCENT"], border_radius=8, alignment=ft.alignment.center, on_click=lambda e: self.open_due_entry_dialog("PAID", preset_shop=shop_name, preset_phone=shop_phone, preset_amount=f"{bal:g}" if bal > 0 else "", lock_shop=True), content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=4, controls=[ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, color="white", size=15), ft.Text("- জমা এন্ট্রি", color="white", size=12, weight=ft.FontWeight.BOLD)])),
+                        ],
+                    ),
+                ],
+            ),
+        )
 
-        self.frozen_top.controls.extend([top_nav, summary_strip, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-        if not shop_rows:
-            self.body_area.controls.append(self._empty_state_card(ft.Icons.ACCOUNT_BALANCE_WALLET_ROUNDED, "বাকি খাতায় কোনো হিসাব নেই", "উপরের লাল খাতা আইকন বাটনে চেপে দোকানের বাকি বা জমা এন্ট্রি দিন।"))
-            self.page.update()
-            return
-
-        for sname, sphone, t_due, t_pay in shop_rows:
-            bal = max(0.0, (t_due or 0.0) - (t_pay or 0.0))
-            self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=8, on_click=lambda e, n=sname, p=sphone: self.show_shop_due_history(n, p), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._shop_avatar(sname, size=34), ft.Column(spacing=1, expand=True, controls=[ft.Text(sname, size=13.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"বাকি: ৳{bal:,.0f}" if bal > 0 else "পরিশোধিত (Paid)", size=12, weight=ft.FontWeight.BOLD, color=self.theme["DANGER"] if bal > 0 else self.theme["ACCENT"])]), ft.Container(padding=ft.padding.symmetric(horizontal=10, vertical=6), border_radius=6, bgcolor=self.theme["ACCENT"], on_click=lambda e, n=sname, p=sphone: self.open_due_entry_dialog("PAY", n, p), content=ft.Text("জমা", color="white", size=11, weight=ft.FontWeight.BOLD))])))
+        self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        for eid, etype, amt, note, edate in entries:
+            is_d = etype == "DUE"
+            badge_bg = "#450A0A" if (is_d and self.is_dark_mode) else ("#FEE2E2" if is_d else ("#064E3B" if self.is_dark_mode else "#D1FAE5"))
+            badge_fg = self.theme["DANGER"] if is_d else self.theme["ACCENT"]
+            self.body_area.controls.append(
+                ft.Container(
+                    margin=ft.margin.symmetric(horizontal=15, vertical=3),
+                    padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                    bgcolor=self.theme["CARD_BG"],
+                    border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                    border_radius=10,
+                    content=ft.Row(
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        spacing=8,
+                        controls=[
+                            ft.Container(padding=ft.padding.symmetric(horizontal=8, vertical=4), border_radius=6, bgcolor=badge_bg, content=ft.Text("বাকি" if is_d else "জমা", size=11, weight=ft.FontWeight.BOLD, color=badge_fg)),
+                            ft.Column(spacing=1, expand=True, controls=[ft.Text(note or ("বাকি এন্ট্রি" if is_d else "নগদ জমা"), size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(edate, size=10.5, color=self.theme["TEXT_MUTED"])]),
+                            ft.Text(f"{'+' if is_d else '-'}৳{amt:,.0f}", size=13.5, weight=ft.FontWeight.BOLD, color=badge_fg),
+                        ],
+                    ),
+                )
+            )
         self.page.update()
