@@ -71,7 +71,6 @@ class MemoGodownMixin:
             actions=[ft.TextButton("Close", on_click=close_dlg)],
         )
         self._open_overlay(dlg)
-
     def confirm_day_delivery(self, target_date):
         today_str = datetime.now().strftime("%Y-%m-%d")
         if target_date >= today_str:
@@ -119,6 +118,7 @@ class MemoGodownMixin:
             f"Delete entire order memo for {shop_name} on {target_date}?",
             do_del,
         )
+
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
             "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
@@ -269,6 +269,7 @@ class MemoGodownMixin:
                 )
             )
         self.page.update()
+
     def _open_add_item_to_memo_dialog(self, shop_name, shop_phone, shop_addr, target_date, cur_disc):
         if not self.cached_products:
             self.show_info_dialog("No Products", "Add products from Manage Products first!")
@@ -335,7 +336,6 @@ class MemoGodownMixin:
         done_btn = ft.TextButton(content=ft.Text("Done", color=self.theme["ACCENT"], size=14, weight=ft.FontWeight.BOLD), on_click=on_done_click)
         dlg = ft.AlertDialog(title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4), content_padding=ft.padding.symmetric(horizontal=16, vertical=8), actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8), title=ft.Text("Add Item to Memo", size=15, weight=ft.FontWeight.BOLD), content=ft.Column(tight=True, width=285, spacing=6, controls=[ft.TextField(hint_text="Search Products...", text_size=13, on_change=on_s_change), list_col]), actions=[done_btn])
         self._open_overlay(dlg)
-
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
         target_date = order_date or self.orders_filter_date
@@ -381,7 +381,7 @@ class MemoGodownMixin:
         print_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
         bill_strip_bg = "#0F172A" if self.is_dark_mode else self.theme["STRIP_BG"]
 
-        info_card = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=2), bgcolor=self.theme["CARD_BG"], border=ft.border.only(left=ft.BorderSide(4, self.theme["SECONDARY"]), top=ft.BorderSide(1, self.theme["BORDER_COLOR"]), right=ft.BorderSide(1, self.theme["BORDER_COLOR"]), bottom=ft.BorderSide(1, self.theme["BORDER_COLOR"])), border_radius=8, padding=ft.padding.symmetric(horizontal=10, vertical=6), content=ft.Column(spacing=5, controls=[ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[self._shop_avatar(shop_name, size=28), ft.Column(spacing=1, expand=True, controls=[ft.Text(shop_name, size=13, weight=ft.FontWeight.BOLD, color=shop_hdr_fg, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS), ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.LOCATION_ON_OUTLINED, size=11, color=self.theme["TEXT_MUTED"]), ft.Text(shop_addr, size=10.5, color=self.theme["TEXT_MUTED"], expand=True)]), ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, size=10.5, color=self.theme["TEXT_MUTED"]), ft.Text(target_date, size=10.5, color=self.theme["TEXT_MUTED"])])]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.CALL, icon_color=self.theme["ACCENT"], bgcolor=call_bg, icon_size=14, width=27, height=27, padding=0, tooltip="Call Shop", on_click=lambda e: self._call_shop(shop_phone)), ft.IconButton(icon=ft.Icons.PRINT, icon_color=print_fg, bgcolor=print_bg, icon_size=14, width=27, height=27, padding=0, tooltip="Print / Share Memo", on_click=print_single_memo), ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=14, width=27, height=27, padding=0, tooltip="Delete Memo", on_click=lambda e, s=shop_name, d=target_date: self.delete_shop_memo(s, d))])]), ft.Container(bgcolor=bill_strip_bg, border_radius=5, padding=ft.padding.symmetric(horizontal=8, vertical=4), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[disc_sub_txt, memo_total_txt]))]))
+        info_card = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=2), bgcolor=self.theme["CARD_BG"], border=ft.border.only(left=ft.BorderSide(4, self.theme["SECONDARY"]), top=ft.BorderSide(1, self.theme["BORDER_COLOR"]), right=ft.BorderSide(4, self.theme["SECONDARY"]), bottom=ft.BorderSide(1, self.theme["BORDER_COLOR"])), border_radius=8, padding=ft.padding.symmetric(horizontal=10, vertical=6), content=ft.Column(spacing=5, controls=[ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[self._shop_avatar(shop_name, size=28), ft.Column(spacing=1, expand=True, controls=[ft.Text(shop_name, size=13, weight=ft.FontWeight.BOLD, color=shop_hdr_fg, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS), ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.LOCATION_ON_OUTLINED, size=11, color=self.theme["TEXT_MUTED"]), ft.Text(shop_addr, size=10.5, color=self.theme["TEXT_MUTED"], expand=True)]), ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.CALENDAR_TODAY_OUTLINED, size=10.5, color=self.theme["TEXT_MUTED"]), ft.Text(target_date, size=10.5, color=self.theme["TEXT_MUTED"])])]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.CALL, icon_color=self.theme["ACCENT"], bgcolor=call_bg, icon_size=14, width=27, height=27, padding=0, tooltip="Call Shop", on_click=lambda e: self._call_shop(shop_phone)), ft.IconButton(icon=ft.Icons.PRINT, icon_color=print_fg, bgcolor=print_bg, icon_size=14, width=27, height=27, padding=0, tooltip="Print / Share Memo", on_click=print_single_memo), ft.IconButton(icon=ft.Icons.DELETE_OUTLINE, icon_color="white", bgcolor=self.theme["DANGER"], icon_size=14, width=27, height=27, padding=0, tooltip="Delete Memo", on_click=lambda e, s=shop_name, d=target_date: self.delete_shop_memo(s, d))])]), ft.Container(bgcolor=bill_strip_bg, border_radius=5, padding=ft.padding.symmetric(horizontal=8, vertical=4), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[disc_sub_txt, memo_total_txt]))]))
         self.frozen_top.controls.extend([top_bar, info_card, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         for oid, pname, qty, tprice, _, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
