@@ -1,7 +1,6 @@
 import flet as ft
 from datetime import datetime, timedelta
 
-
 class HomeReportMixin:
     def show_home_screen(self, e=None):
         self.clear_body(scrollable=False)
@@ -74,13 +73,14 @@ class HomeReportMixin:
         self.cursor.execute("SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1", (today,))
         last_shop_row = self.cursor.fetchone()
         if last_shop_row:
-            l_shop = last_shop_row[0]
-            self.cursor.execute("SELECT COALESCE(SUM(total_price), 0), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? AND shop_name=?", (today, l_shop))
+            last_shop_name = last_shop_row[0]
+            self.cursor.execute("SELECT COALESCE(SUM(total_price), 0), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? AND shop_name=?", (today, last_shop_name))
             l_sub, l_disc = self.cursor.fetchone()
             l_net = max(0.0, (l_sub or 0.0) - (l_disc or 0.0))
-            last_shop_str = f"{l_shop} (৳{l_net:,.0f})"
+            last_shop_amt = f"৳{l_net:,.0f}"
         else:
-            last_shop_str = "No orders yet"
+            last_shop_name = "No orders yet"
+            last_shop_amt = ""
         def stat_card(title, val_txt, val_col, icon_name, icon_fg, bg_l, bg_d):
             return ft.Container(
                 expand=True,
@@ -142,6 +142,21 @@ class HomeReportMixin:
                     ],
                 ),
             )
+        amt_pill_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
+        last_shop_row_ctrl = ft.Row(
+            spacing=4,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            controls=[
+                ft.Text(last_shop_name, size=10.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                ft.Container(
+                    padding=ft.padding.symmetric(horizontal=5, vertical=1),
+                    border_radius=5,
+                    bgcolor=amt_pill_bg,
+                    content=ft.Text(last_shop_amt, size=9.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                ) if last_shop_amt else ft.Container(),
+            ],
+        )
+
         highlights_card = ft.Container(
             padding=ft.padding.symmetric(horizontal=12, vertical=8),
             bgcolor=self.theme["CARD_BG"],
@@ -174,7 +189,7 @@ class HomeReportMixin:
                                 expand=True,
                                 controls=[
                                     ft.Text("Last Order Shop", size=9.5, color=self.theme["TEXT_MUTED"]),
-                                    ft.Text(last_shop_str, size=10.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    last_shop_row_ctrl,
                                 ],
                             ),
                         ],
