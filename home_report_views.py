@@ -422,6 +422,7 @@ class HomeReportMixin:
 
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone="", preset_amount="", preset_note="", lock_shop=False):
         sel_type = [default_type]
+        is_busy = [False]
         field_fill = "#0F172A" if self.is_dark_mode else "#F8FAFC"
         tf_shop = ft.TextField(hint_text="SHOP NAME", value=preset_shop, read_only=lock_shop, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         tf_amt = ft.TextField(hint_text="Amount (৳) *", value=preset_amount, keyboard_type=ft.KeyboardType.NUMBER, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
@@ -460,6 +461,8 @@ class HomeReportMixin:
         sync_type_btns(update_ui=False)
 
         def save_entry(ev):
+            if is_busy[0]:
+                return
             sname, amt_s, note_s = tf_shop.value.strip(), tf_amt.value.strip(), tf_note.value.strip()
             if not sname or not amt_s:
                 self.show_snack("দোকানের নাম ও টাকার পরিমাণ লিখুন!", is_error=True)
@@ -471,6 +474,7 @@ class HomeReportMixin:
             except ValueError:
                 self.show_snack("সঠিক টাকার পরিমাণ লিখুন!", is_error=True)
                 return
+            is_busy[0] = True
             sphone = preset_phone
             if not sphone:
                 for r in self.cached_shops:
@@ -480,12 +484,11 @@ class HomeReportMixin:
             today = datetime.now().strftime("%Y-%m-%d")
             self.cursor.execute("INSERT INTO due_ledger (shop_name, shop_phone, entry_type, amount, note, entry_date) VALUES (?, ?, ?, ?, ?, ?)", (sname, sphone, sel_type[0], val, note_s, today))
             self.conn.commit()
-            dlg.open = False
+            self._close_dialog(dlg, update_ui=False)
             self.show_due_khata_screen()
             self.show_snack("বাকি এন্ট্রি সেভ হয়েছে!" if sel_type[0] == "DUE" else "জমা এন্ট্রি সেভ হয়েছে!")
         def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         save_btn = ft.Container(height=36, padding=ft.padding.symmetric(horizontal=18), bgcolor=self.theme["PRIMARY"], border_radius=8, alignment=ft.alignment.center, on_click=save_entry, content=ft.Text("Save", color="white", size=13, weight=ft.FontWeight.BOLD))
         dlg = ft.AlertDialog(

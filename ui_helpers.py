@@ -5,10 +5,20 @@ from theme import LIGHT_THEME, DARK_THEME
 
 class UIHelpersMixin:
     def _open_overlay(self, ctrl):
-        self.page.overlay[:] = [c for c in self.page.overlay if getattr(c, "open", False)]
+        if isinstance(ctrl, ft.AlertDialog):
+            self.page.overlay[:] = [c for c in self.page.overlay if not isinstance(c, ft.AlertDialog)]
+        else:
+            self.page.overlay[:] = [c for c in self.page.overlay if getattr(c, "open", False)]
         self.page.overlay.append(ctrl)
         ctrl.open = True
         self.page.update()
+
+    def _close_dialog(self, dlg, update_ui=True):
+        dlg.open = False
+        if dlg in self.page.overlay:
+            self.page.overlay.remove(dlg)
+        if update_ui:
+            self.page.update()
 
     def apply_theme(self):
         self.theme = DARK_THEME if self.is_dark_mode else LIGHT_THEME
@@ -24,7 +34,6 @@ class UIHelpersMixin:
             self.show_home_screen()
         else:
             self.show_login_screen()
-
     def setup_layout(self):
         self.page.controls.clear()
         self.page.add(
@@ -34,6 +43,7 @@ class UIHelpersMixin:
             self.floating_bottom,
             self.nav_bar,
         )
+
     def update_nav_bar(self, active_tab):
         self.current_tab = active_tab
         tabs = [
@@ -65,7 +75,6 @@ class UIHelpersMixin:
                 ),
             )
             self.nav_bar.controls.append(btn)
-
     def _back_btn(self, on_click_fn, bg=None, fg="white"):
         return ft.IconButton(
             icon=ft.Icons.ARROW_BACK,
@@ -75,6 +84,7 @@ class UIHelpersMixin:
             tooltip="Back",
             on_click=on_click_fn,
         )
+
     def clear_body(self, scrollable=True):
         self.frozen_top.controls.clear()
         self.body_area.controls.clear()
@@ -133,8 +143,7 @@ class UIHelpersMixin:
 
     def show_print_preview_dialog(self, title, text):
         def close_dlg(e):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         tf = ft.TextField(value=text, multiline=True, read_only=True, min_lines=7, max_lines=13, text_size=12)
         dlg = ft.AlertDialog(
@@ -167,8 +176,7 @@ class UIHelpersMixin:
 
     def show_info_dialog(self, title, message):
         def close_dlg(e):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
@@ -181,13 +189,11 @@ class UIHelpersMixin:
         self._open_overlay(dlg)
     def show_confirm_dialog(self, title, message, on_yes, yes_color=None):
         def handle_yes(e):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
             on_yes()
 
         def handle_no(e):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
@@ -214,7 +220,7 @@ class UIHelpersMixin:
 
         def pick_quick(days_ago):
             chosen = (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
-            dlg.open = False
+            self._close_dialog(dlg, update_ui=False)
             on_select_callback(chosen)
         def apply_custom(ev):
             try:
@@ -222,14 +228,13 @@ class UIHelpersMixin:
                 m = int(mo_tf.value.strip())
                 d = int(dy_tf.value.strip())
                 chosen = datetime(y, m, d).strftime("%Y-%m-%d")
-                dlg.open = False
+                self._close_dialog(dlg, update_ui=False)
                 on_select_callback(chosen)
             except Exception:
                 self.show_snack("Invalid date! Check Year, Month, Day.", is_error=True)
 
         def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
@@ -265,13 +270,13 @@ class UIHelpersMixin:
 
         def pick_this_month(ev):
             chosen = datetime.now().strftime("%Y-%m")
-            dlg.open = False
+            self._close_dialog(dlg, update_ui=False)
             on_select_callback(chosen)
 
         def pick_last_month(ev):
             first_of_this = datetime.now().replace(day=1)
             last_m = (first_of_this - timedelta(days=1)).strftime("%Y-%m")
-            dlg.open = False
+            self._close_dialog(dlg, update_ui=False)
             on_select_callback(last_m)
 
         def apply_custom(ev):
@@ -279,15 +284,13 @@ class UIHelpersMixin:
                 y = int(yr_tf.value.strip())
                 m = int(mo_tf.value.strip())
                 chosen = datetime(y, m, 1).strftime("%Y-%m")
-                dlg.open = False
+                self._close_dialog(dlg, update_ui=False)
                 on_select_callback(chosen)
             except Exception:
                 self.show_snack("Invalid month! Enter valid Year & Month (1-12).", is_error=True)
 
         def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
-
+            self._close_dialog(dlg)
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
             content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
@@ -311,6 +314,7 @@ class UIHelpersMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_custom)],
         )
         self._open_overlay(dlg)
+
     def show_login_screen(self, e=None):
         self.is_logged_in = False
         self.nav_bar.controls.clear()
@@ -347,6 +351,7 @@ class UIHelpersMixin:
                 self.show_snack("Login Successful!")
             else:
                 self.show_snack("Invalid Username or Password!", is_error=True)
+
         title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         login_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=22),
@@ -369,7 +374,6 @@ class UIHelpersMixin:
         )
         self.body_area.controls.extend([top_bar, ft.Container(expand=True, alignment=ft.alignment.center, content=login_card)])
         self.page.update()
-
     def open_settings_dialog(self, e=None):
         self.cursor.execute("SELECT username FROM admin_auth LIMIT 1")
         row = self.cursor.fetchone()
@@ -382,6 +386,7 @@ class UIHelpersMixin:
         switch_row = ft.Row(alignment=ft.MainAxisAlignment.END if login_state[0] else ft.MainAxisAlignment.START, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[switch_knob])
         switch_pill = ft.Container(width=50, height=26, border_radius=13, padding=ft.padding.symmetric(horizontal=3), bgcolor=self.theme["ACCENT"] if login_state[0] else "transparent", border=ft.border.all(2, self.theme["ACCENT"] if login_state[0] else track_border), content=switch_row)
         switch_status_txt = ft.Text("ON" if login_state[0] else "OFF", size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"] if login_state[0] else self.theme["TEXT_MUTED"])
+
         def on_toggle_login(ev):
             login_state[0] = not login_state[0]
             self.set_login_required(login_state[0])
@@ -398,12 +403,11 @@ class UIHelpersMixin:
         cur_m_target = self.get_monthly_total_target()
         field_fill = "#0F172A" if self.is_dark_mode else "#FFFFFF"
         total_target_tf = ft.TextField(label="Total Target's (৳)", value=f"{cur_m_target:g}" if cur_m_target > 0 else "", bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, keyboard_type=ft.KeyboardType.NUMBER, text_size=12.5, height=38, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
-
         def save_total_target(ev):
             try:
                 t_val = max(0.0, float(total_target_tf.value.strip() or "0"))
                 self.set_monthly_total_target(t_val)
-                dlg.open = False
+                self._close_dialog(dlg, update_ui=False)
                 self.show_home_screen()
                 self.show_snack(f"Total Target's set to ৳ {t_val:,.0f}!")
             except Exception:
@@ -412,6 +416,7 @@ class UIHelpersMixin:
         old_pass_tf = ft.TextField(label="Old Password *", password=True, can_reveal_password=True, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         new_user_tf = ft.TextField(label="New Username *", value=cur_user, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         new_pass_tf = ft.TextField(label="New Password *", password=True, can_reveal_password=True, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+
         def save_credentials(ev):
             old_p, new_u, new_p = old_pass_tf.value.strip(), new_user_tf.value.strip(), new_pass_tf.value.strip()
             if not old_p or not new_u or not new_p:
@@ -424,19 +429,16 @@ class UIHelpersMixin:
                 return
             self.cursor.execute("UPDATE admin_auth SET username=?, password=? WHERE id=?", (new_u, new_p, auth_row[0]))
             self.conn.commit()
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
             self.show_snack("Username & Password updated!")
 
         def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
-
+            self._close_dialog(dlg)
         def tinted_btn(label, icon_name, fg, bg_l, bg_d, fn):
             return ft.Container(
                 expand=True,
-                height=35,
-                padding=ft.padding.symmetric(horizontal=8),
+                height=34,
+                padding=ft.padding.symmetric(horizontal=4),
                 bgcolor=bg_d if self.is_dark_mode else bg_l,
                 border=ft.border.all(1.2, fg),
                 border_radius=8,
@@ -444,13 +446,14 @@ class UIHelpersMixin:
                 on_click=fn,
                 content=ft.Row(
                     alignment=ft.MainAxisAlignment.CENTER,
-                    spacing=4,
+                    spacing=3,
                     controls=[
-                        ft.Icon(icon_name, color=fg, size=15),
-                        ft.Text(label, color=fg, size=11.5, weight=ft.FontWeight.BOLD),
+                        ft.Icon(icon_name, color=fg, size=14),
+                        ft.Text(label, color=fg, size=10, weight=ft.FontWeight.BOLD, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                     ],
                 ),
             )
+
         sec_bg = "#0F172A" if self.is_dark_mode else "#F8FAFC"
         sec_border = self.theme["BORDER_COLOR"]
         hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
