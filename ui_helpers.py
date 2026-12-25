@@ -34,7 +34,6 @@ class UIHelpersMixin:
             self.floating_bottom,
             self.nav_bar,
         )
-
     def update_nav_bar(self, active_tab):
         self.current_tab = active_tab
         tabs = [
@@ -76,7 +75,6 @@ class UIHelpersMixin:
             tooltip="Back",
             on_click=on_click_fn,
         )
-
     def clear_body(self, scrollable=True):
         self.frozen_top.controls.clear()
         self.body_area.controls.clear()
@@ -110,7 +108,6 @@ class UIHelpersMixin:
                 ],
             ),
         )
-
     def _shop_avatar(self, shop_name, size=34):
         letter = (shop_name.strip()[0].upper()) if shop_name and shop_name.strip() else "S"
         palette = ["#2563EB", "#0D9488", "#D97706", "#7C3AED", "#DB2777", "#059669"]
@@ -157,7 +154,6 @@ class UIHelpersMixin:
             actions=[ft.ElevatedButton("Close", bgcolor=self.theme["PRIMARY"], color="white", on_click=close_dlg)],
         )
         self._open_overlay(dlg)
-
     def send_to_bluetooth_printer(self, receipt_text, title="Print Receipt"):
         self.show_print_preview_dialog(f"{title} / Share", receipt_text)
 
@@ -183,7 +179,6 @@ class UIHelpersMixin:
             actions=[ft.TextButton("OK", on_click=close_dlg)],
         )
         self._open_overlay(dlg)
-
     def show_confirm_dialog(self, title, message, on_yes, yes_color=None):
         def handle_yes(e):
             dlg.open = False
@@ -221,7 +216,6 @@ class UIHelpersMixin:
             chosen = (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
             dlg.open = False
             on_select_callback(chosen)
-
         def apply_custom(ev):
             try:
                 y = int(yr_tf.value.strip())
@@ -260,7 +254,6 @@ class UIHelpersMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_custom)],
         )
         self._open_overlay(dlg)
-
     def open_month_picker(self, current_month_str, on_select_callback):
         try:
             dt = datetime.strptime(current_month_str, "%Y-%m")
@@ -318,7 +311,6 @@ class UIHelpersMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_custom)],
         )
         self._open_overlay(dlg)
-
     def show_login_screen(self, e=None):
         self.is_logged_in = False
         self.nav_bar.controls.clear()
@@ -355,7 +347,6 @@ class UIHelpersMixin:
                 self.show_snack("Login Successful!")
             else:
                 self.show_snack("Invalid Username or Password!", is_error=True)
-
         title_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         login_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=22),
@@ -391,7 +382,6 @@ class UIHelpersMixin:
         switch_row = ft.Row(alignment=ft.MainAxisAlignment.END if login_state[0] else ft.MainAxisAlignment.START, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[switch_knob])
         switch_pill = ft.Container(width=50, height=26, border_radius=13, padding=ft.padding.symmetric(horizontal=3), bgcolor=self.theme["ACCENT"] if login_state[0] else "transparent", border=ft.border.all(2, self.theme["ACCENT"] if login_state[0] else track_border), content=switch_row)
         switch_status_txt = ft.Text("ON" if login_state[0] else "OFF", size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"] if login_state[0] else self.theme["TEXT_MUTED"])
-
         def on_toggle_login(ev):
             login_state[0] = not login_state[0]
             self.set_login_required(login_state[0])
@@ -406,7 +396,8 @@ class UIHelpersMixin:
 
         switch_pill.on_click = on_toggle_login
         cur_m_target = self.get_monthly_total_target()
-        total_target_tf = ft.TextField(label="Total Target's (৳)", value=f"{cur_m_target:g}" if cur_m_target > 0 else "", keyboard_type=ft.KeyboardType.NUMBER, text_size=12, height=36, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        field_fill = "#0F172A" if self.is_dark_mode else "#FFFFFF"
+        total_target_tf = ft.TextField(label="Total Target's (৳)", value=f"{cur_m_target:g}" if cur_m_target > 0 else "", bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, keyboard_type=ft.KeyboardType.NUMBER, text_size=12.5, height=38, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
 
         def save_total_target(ev):
             try:
@@ -418,10 +409,9 @@ class UIHelpersMixin:
             except Exception:
                 self.show_snack("Enter a valid amount!", is_error=True)
 
-        old_pass_tf = ft.TextField(label="Old Password *", password=True, can_reveal_password=True, text_size=12, height=36, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
-        new_user_tf = ft.TextField(label="New Username *", value=cur_user, text_size=12, height=36, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
-        new_pass_tf = ft.TextField(label="New Password *", password=True, can_reveal_password=True, text_size=12, height=36, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
-
+        old_pass_tf = ft.TextField(label="Old Password *", password=True, can_reveal_password=True, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        new_user_tf = ft.TextField(label="New Username *", value=cur_user, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        new_pass_tf = ft.TextField(label="New Password *", password=True, can_reveal_password=True, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         def save_credentials(ev):
             old_p, new_u, new_p = old_pass_tf.value.strip(), new_user_tf.value.strip(), new_pass_tf.value.strip()
             if not old_p or not new_u or not new_p:
@@ -442,14 +432,34 @@ class UIHelpersMixin:
             dlg.open = False
             self.page.update()
 
-        def compact_btn(label, bg, fn, exp=True):
-            return ft.Container(expand=exp, height=33, padding=ft.padding.symmetric(horizontal=10), bgcolor=bg, border_radius=6, alignment=ft.alignment.center, on_click=fn, content=ft.Text(label, color="white", size=11.5, weight=ft.FontWeight.BOLD))
+        def tinted_btn(label, icon_name, fg, bg_l, bg_d, fn):
+            return ft.Container(
+                expand=True,
+                height=35,
+                padding=ft.padding.symmetric(horizontal=8),
+                bgcolor=bg_d if self.is_dark_mode else bg_l,
+                border=ft.border.all(1.2, fg),
+                border_radius=8,
+                alignment=ft.alignment.center,
+                on_click=fn,
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    spacing=4,
+                    controls=[
+                        ft.Icon(icon_name, color=fg, size=15),
+                        ft.Text(label, color=fg, size=11.5, weight=ft.FontWeight.BOLD),
+                    ],
+                ),
+            )
+        sec_bg = "#0F172A" if self.is_dark_mode else "#F8FAFC"
+        sec_border = self.theme["BORDER_COLOR"]
+        hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
 
         login_switch_box = ft.Container(
-            padding=ft.padding.symmetric(horizontal=10, vertical=5),
-            bgcolor=self.theme["BG_COLOR"],
-            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
-            border_radius=8,
+            padding=ft.padding.symmetric(horizontal=10, vertical=7),
+            bgcolor=sec_bg,
+            border=ft.border.all(1, sec_border),
+            border_radius=10,
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -459,27 +469,74 @@ class UIHelpersMixin:
                 ],
             ),
         )
-        dlg = ft.AlertDialog(
-            title_padding=ft.padding.only(left=16, right=16, top=10, bottom=4),
-            content_padding=ft.padding.symmetric(horizontal=16, vertical=6),
-            actions_padding=ft.padding.only(left=16, right=16, top=2, bottom=6),
-            title=ft.Text("Admin Settings", size=15, weight=ft.FontWeight.BOLD),
+
+        backup_box = ft.Container(
+            padding=9,
+            bgcolor=sec_bg,
+            border=ft.border.all(1, sec_border),
+            border_radius=10,
             content=ft.Column(
-                tight=True,
-                width=290,
                 spacing=6,
-                scroll=ft.ScrollMode.AUTO,
                 controls=[
-                    login_switch_box,
-                    ft.Row(spacing=6, controls=[compact_btn("Export Backup", self.theme["SECONDARY"], self.export_full_offline_backup), compact_btn("Restore Backup", self.theme["WARNING"], self.restore_offline_backup)]),
-                    ft.Row(spacing=6, controls=[total_target_tf, compact_btn("Set", self.theme["PRIMARY"], save_total_target, exp=False)]),
-                    ft.Divider(height=4, color=self.theme["BORDER_COLOR"]),
-                    ft.Text("Change Login Credentials:", size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                    ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.CLOUD_SYNC_ROUNDED, size=14, color=hdr_fg), ft.Text("Offline Data Backup", size=11, weight=ft.FontWeight.BOLD, color=hdr_fg)]),
+                    ft.Row(
+                        spacing=6,
+                        controls=[
+                            tinted_btn("Export Backup", ft.Icons.UPLOAD_FILE_ROUNDED, "#2563EB", "#DBEAFE", "#1E3A8A", self.export_full_offline_backup),
+                            tinted_btn("Restore Backup", ft.Icons.RESTORE_ROUNDED, "#D97706", "#FEF3C7", "#451A03", self.restore_offline_backup),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        target_box = ft.Container(
+            padding=9,
+            bgcolor=sec_bg,
+            border=ft.border.all(1, sec_border),
+            border_radius=10,
+            content=ft.Column(
+                spacing=6,
+                controls=[
+                    ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.TRACK_CHANGES_ROUNDED, size=14, color=hdr_fg), ft.Text("Monthly Sales Target", size=11, weight=ft.FontWeight.BOLD, color=hdr_fg)]),
+                    ft.Row(
+                        spacing=6,
+                        controls=[
+                            total_target_tf,
+                            ft.Container(height=38, padding=ft.padding.symmetric(horizontal=14), bgcolor=self.theme["PRIMARY"], border_radius=8, alignment=ft.alignment.center, on_click=save_total_target, content=ft.Text("Set", color="white", size=12, weight=ft.FontWeight.BOLD)),
+                        ],
+                    ),
+                ],
+            ),
+        )
+
+        cred_box = ft.Container(
+            padding=9,
+            bgcolor=sec_bg,
+            border=ft.border.all(1, sec_border),
+            border_radius=10,
+            content=ft.Column(
+                spacing=7,
+                controls=[
+                    ft.Row(spacing=5, controls=[ft.Icon(ft.Icons.ADMIN_PANEL_SETTINGS_ROUNDED, size=14, color=hdr_fg), ft.Text("Change Login Credentials", size=11, weight=ft.FontWeight.BOLD, color=hdr_fg)]),
                     old_pass_tf,
                     new_user_tf,
                     new_pass_tf,
-                    ft.Row(controls=[compact_btn("Update Login Info", self.theme["ACCENT"], save_credentials)]),
+                    ft.Container(height=36, bgcolor=self.theme["ACCENT"], border_radius=8, alignment=ft.alignment.center, on_click=save_credentials, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=5, controls=[ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, color="white", size=15), ft.Text("Update Login Info", color="white", size=12, weight=ft.FontWeight.BOLD)])),
                 ],
+            ),
+        )
+
+        dlg = ft.AlertDialog(
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=14, vertical=4),
+            actions_padding=ft.padding.only(left=14, right=14, top=0, bottom=8),
+            title=ft.Row(spacing=6, controls=[ft.Icon(ft.Icons.SETTINGS_ROUNDED, color=hdr_fg, size=20), ft.Text("Admin Settings", size=15.5, weight=ft.FontWeight.BOLD)]),
+            content=ft.Column(
+                tight=True,
+                width=295,
+                spacing=7,
+                controls=[login_switch_box, backup_box, target_box, cred_box],
             ),
             actions=[ft.TextButton("Close", on_click=close_dlg)],
         )

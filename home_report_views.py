@@ -98,7 +98,6 @@ class HomeReportMixin:
                     ],
                 ),
             )
-
         def target_bar_card(label_txt, cur_v, tgt_v, pct_v, bar_col, pill_bg_l, pill_bg_d):
             pct_int = int(round(pct_v * 100))
             return ft.Container(
@@ -165,10 +164,12 @@ class HomeReportMixin:
                 ],
             ),
         )
-
+        btn_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
+        btn_fg = "#34D399" if self.is_dark_mode else "#059669"
         new_order_btn = ft.Container(
             height=42,
-            bgcolor=self.theme["ACCENT"],
+            bgcolor=btn_bg,
+            border=ft.border.all(1.5, btn_fg),
             border_radius=10,
             alignment=ft.alignment.center,
             on_click=self.show_order_screen,
@@ -176,8 +177,8 @@ class HomeReportMixin:
                 alignment=ft.MainAxisAlignment.CENTER,
                 spacing=7,
                 controls=[
-                    ft.Icon(ft.Icons.ADD_SHOPPING_CART_ROUNDED, color="white", size=19),
-                    ft.Text("Take New Order", color="white", size=14, weight=ft.FontWeight.BOLD),
+                    ft.Icon(ft.Icons.ADD_SHOPPING_CART_ROUNDED, color=btn_fg, size=19),
+                    ft.Text("Take New Order", color=btn_fg, size=14, weight=ft.FontWeight.BOLD),
                 ],
             ),
         )
@@ -207,7 +208,6 @@ class HomeReportMixin:
                 ],
             ),
         )
-
         def nav_tile(title, subtitle, icon_name, fg_col, bg_l, bg_d, click_fn):
             return ft.Container(
                 expand=True,
@@ -317,7 +317,6 @@ class HomeReportMixin:
                 lines.append(f"{idx}. {sname}: {d_cnt}d, {s_qty}pcs (Tk.{max(0.0, s_net):,.0f})")
             lines.append("================================\n\n\n")
             self.send_to_bluetooth_printer("\n".join(lines), title="Monthly Report")
-
         cal_bg = "#1E3A8A" if self.is_dark_mode else "#E0F2FE"
         cal_fg = "#38BDF8" if self.is_dark_mode else "#0284C7"
         prt_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
@@ -358,7 +357,6 @@ class HomeReportMixin:
                     ],
                 ),
             )
-
         summary_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=11,
@@ -403,7 +401,6 @@ class HomeReportMixin:
         )
 
         self.frozen_top.controls.extend([top_bar, summary_card, tab_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         def rank_pill(idx):
             colors = {1: ("#D97706", "#FEF3C7"), 2: ("#475569", "#E2E8F0"), 3: ("#B45309", "#FFEDD5")}
             fg, bg = colors.get(idx, (self.theme["TEXT_MUTED"], self.theme["BG_COLOR"]))
@@ -422,6 +419,7 @@ class HomeReportMixin:
                 for idx, (sname, d_cnt, s_qty, s_net) in enumerate(shop_rows, 1):
                     self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), self._shop_avatar(sname, size=30), ft.Column(spacing=1, expand=True, controls=[ft.Text(sname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{d_cnt} orders • {s_qty} pcs", size=10.5, color=self.theme["TEXT_MUTED"])]), ft.Text(f"৳ {max(0.0, s_net):,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
         self.page.update()
+
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone="", preset_amount="", preset_note="", lock_shop=False):
         sel_type = [default_type]
         field_fill = "#0F172A" if self.is_dark_mode else "#F8FAFC"
@@ -429,7 +427,6 @@ class HomeReportMixin:
         tf_amt = ft.TextField(hint_text="Amount (৳) *", value=preset_amount, keyboard_type=ft.KeyboardType.NUMBER, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         tf_note = ft.TextField(hint_text="Note (যেমন: চাল ও তেলের বাকি)", value=preset_note, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         suggest_box = ft.Column(spacing=2)
-
         def on_shop_type(ev):
             if lock_shop:
                 return
@@ -486,7 +483,6 @@ class HomeReportMixin:
             dlg.open = False
             self.show_due_khata_screen()
             self.show_snack("বাকি এন্ট্রি সেভ হয়েছে!" if sel_type[0] == "DUE" else "জমা এন্ট্রি সেভ হয়েছে!")
-
         def close_dlg(ev):
             dlg.open = False
             self.page.update()
@@ -501,6 +497,7 @@ class HomeReportMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), save_btn],
         )
         self._open_overlay(dlg)
+
     def show_due_khata_screen(self, e=None):
         self.clear_body()
         self.cursor.execute("SELECT shop_name, MAX(COALESCE(shop_phone, '')), SUM(CASE WHEN entry_type='DUE' THEN amount ELSE 0 END) as tot_due, SUM(CASE WHEN entry_type='PAID' THEN amount ELSE 0 END) as tot_paid FROM due_ledger GROUP BY shop_name ORDER BY (tot_due - tot_paid) DESC, MAX(id) DESC")
@@ -521,7 +518,6 @@ class HomeReportMixin:
                 ],
             ),
         )
-
         pill_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
         pill_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
         wallet_bg = "#450A0A" if self.is_dark_mode else "#FEE2E2"
@@ -611,7 +607,6 @@ class HomeReportMixin:
         prt_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
         prt_fg = "#93C5FD" if self.is_dark_mode else self.theme["PRIMARY"]
         del_bg = "#450A0A" if self.is_dark_mode else "#FEE2E2"
-
         top_bar = ft.Container(
             padding=ft.padding.only(left=15, right=15, top=8, bottom=4),
             content=ft.Row(
