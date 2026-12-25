@@ -1,3 +1,44 @@
+import flet as ft
+import sqlite3
+from datetime import datetime
+
+
+class ShopOrderMixin:
+    def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
+        e_name = ft.TextField(label="SHOP NAME", value=cur_name, text_size=14)
+        e_phone = ft.TextField(label="Phone Number", value=cur_phone or "", text_size=14)
+        e_area = ft.TextField(label="Area / Market (e.g. Bazar)", value=cur_area or "", text_size=14)
+        e_addr = ft.TextField(label="Shop Address", value=cur_addr or "", text_size=14)
+
+        def save_changes(ev):
+            n_name, n_phone, n_area, n_addr = e_name.value.strip(), e_phone.value.strip(), e_area.value.strip(), e_addr.value.strip()
+            if not n_name:
+                self.show_snack("Please enter SHOP NAME!", is_error=True)
+                return
+            try:
+                self.cursor.execute("UPDATE shops SET name=?, phone=?, address=?, area=? WHERE id=?", (n_name, n_phone, n_addr, n_area, sid))
+                self.conn.commit()
+                self.refresh_memory_cache()
+                dlg.open = False
+                self.show_manage_shops_screen()
+                self.show_snack("Shop updated successfully!")
+            except sqlite3.IntegrityError:
+                self.show_snack("This shop name already exists!", is_error=True)
+
+        def close_dlg(ev):
+            dlg.open = False
+            self.page.update()
+
+        dlg = ft.AlertDialog(
+            title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
+            content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
+            actions_padding=ft.padding.only(left=16, right=16, top=4, bottom=8),
+            title=ft.Text("Edit Shop", weight=ft.FontWeight.BOLD),
+            content=ft.Column(tight=True, spacing=10, controls=[e_name, e_phone, e_area, e_addr]),
+            actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Update", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes)],
+        )
+        self._open_overlay(dlg)
+
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
         field_fill = "#0F172A" if self.is_dark_mode else "#F8FAFC"
