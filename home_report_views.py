@@ -1,6 +1,7 @@
 import flet as ft
 from datetime import datetime, timedelta
 
+
 class HomeReportMixin:
     def show_home_screen(self, e=None):
         self.clear_body(scrollable=False)
@@ -111,7 +112,6 @@ class HomeReportMixin:
                     ],
                 ),
             )
-
         def target_bar_card(label_txt, cur_v, tgt_v, pct_v, bar_col, pill_bg_l, pill_bg_d):
             pct_int = int(round(pct_v * 100))
             return ft.Container(
@@ -304,6 +304,7 @@ class HomeReportMixin:
         net_sales = max(0.0, gross_sales - total_disc)
 
         cost_map = {r[1]: (r[4] or 0.0) for r in self.cached_products}
+        cat_map = {r[1]: (r[3] or "Other") for r in self.cached_products}
         self.cursor.execute("SELECT product_name, COALESCE(SUM(quantity), 0) FROM delivered_orders WHERE order_date LIKE ? GROUP BY product_name", (f"{target_month}%",))
         total_cost = sum(q * cost_map.get(p, 0.0) for p, q in self.cursor.fetchall())
         net_profit = net_sales - total_cost
@@ -322,7 +323,7 @@ class HomeReportMixin:
             if not prod_rows:
                 self.show_snack(f"No delivered orders found in {target_month}!", is_error=True)
                 return
-            lines = ["================================", "EasyOrder", f"MONTHLY SALES REPORT ({target_month})", f"Active Days: {active_days} | Shops: {total_shops}", f"Total Qty: {total_qty} pcs", f"Net Sales: Tk.{net_sales:,.0f}", f"Est. Net Profit: Tk.{net_profit:,.0f}", "--------------------------------", "PRODUCT-WISE SALES:"]
+            lines = ["================================", "EasyOrder", f"MONTHLY SALES REPORT ({target_month})", f"Active Days: {active_days} | Shops: {total_shops}", f"Total Qty: {total_qty} pcs", f"Gross Sales: Tk.{gross_sales:,.0f}", f"Discount: -Tk.{total_disc:,.0f}", f"Net Sales: Tk.{net_sales:,.0f}", f"Est. Net Profit: Tk.{net_profit:,.0f}", "--------------------------------", "PRODUCT-WISE SALES:"]
             for idx, (pname, qty, amt) in enumerate(prod_rows, 1):
                 lines.append(f"{idx}. {pname}: {qty} pcs (Tk.{amt:,.0f})")
             lines.append("--------------------------------")
@@ -386,7 +387,15 @@ class HomeReportMixin:
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            ft.Column(spacing=1, controls=[ft.Text("Net Monthly Sales", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]), ft.Text(f"Month: {target_month}", size=10, color="#8B5CF6", weight=ft.FontWeight.W_600)]),
+                            ft.Column(
+                                spacing=1,
+                                expand=True,
+                                controls=[
+                                    ft.Text("Net Monthly Sales", size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_MUTED"]),
+                                    ft.Text(f"Month: {target_month}", size=10, color="#8B5CF6", weight=ft.FontWeight.W_600),
+                                    ft.Text(f"Gross: ৳{gross_sales:,.0f} • Disc: ৳{total_disc:,.0f}", size=9.5, color=self.theme["TEXT_MUTED"]),
+                                ],
+                            ),
                             ft.Text(f"৳ {net_sales:,.0f}", size=20, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
                         ],
                     ),
@@ -402,7 +411,6 @@ class HomeReportMixin:
                 ],
             ),
         )
-
         tab_bar = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=3,
@@ -417,25 +425,138 @@ class HomeReportMixin:
             ),
         )
 
-        self.frozen_top.controls.extend([top_bar, summary_card, tab_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        search_q = [""]
+        sort_by = ["qty"]
+        sel_cat = ["All"]
+        all_cats = sorted(list({cat_map.get(r[0], "Other") for r in prod_rows}))
+
+        sort_lbl = ft.Text("Sort: Qty ↓", size=11, weight=ft.FontWeight.BOLD, color=self.theme["SECONDARY"])
+        sort_btn = ft.Container(
+            height=32,
+            padding=ft.padding.symmetric(horizontal=9),
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1, self.theme["SECONDARY"]),
+            border_radius=8,
+            alignment=ft.alignment.center,
+            content=sort_lbl,
+        )
+        cat_chips_row = ft.Row(spacing=5, scroll=ft.ScrollMode.AUTO)
 
         def rank_pill(idx):
             colors = {1: ("#D97706", "#FEF3C7"), 2: ("#475569", "#E2E8F0"), 3: ("#B45309", "#FFEDD5")}
             fg, bg = colors.get(idx, (self.theme["TEXT_MUTED"], self.theme["BG_COLOR"]))
             return ft.Container(width=24, height=24, border_radius=7, bgcolor=bg, alignment=ft.alignment.center, content=ft.Text(str(idx), size=11, weight=ft.FontWeight.BOLD, color=fg))
+        def rebuild_cat_chips():
+            cat_chips_row.controls.clear()
+            if cur_tab != "products" or not all_cats:
+                return
+            for cname in ["All"] + all_cats:
+                is_s = cname == sel_cat[0]
+                cat_chips_row.controls.append(
+                    ft.Container(
+                        padding=ft.padding.symmetric(horizontal=9, vertical=4),
+                        border_radius=12,
+                        bgcolor=self.theme["SECONDARY"] if is_s else self.theme["BTN_NEUTRAL"],
+                        on_click=lambda ev, c=cname: pick_cat(c),
+                        content=ft.Text(cname, size=10.5, weight=ft.FontWeight.BOLD, color="white" if is_s else self.theme["TEXT_DARK"]),
+                    )
+                )
 
-        if cur_tab == "products":
-            if not prod_rows:
-                self.body_area.controls.append(self._empty_state_card(ft.Icons.BAR_CHART_ROUNDED, f"No Delivered Sales in {target_month}", "Confirm delivery from Orders screen to generate report."))
+        def pick_cat(cname):
+            sel_cat[0] = cname
+            rebuild_cat_chips()
+            render_report_list(update_ui=True)
+
+        def toggle_sort(ev):
+            sort_by[0] = "amt" if sort_by[0] == "qty" else "qty"
+            sort_lbl.value = "Sort: ৳ ↓" if sort_by[0] == "amt" else "Sort: Qty ↓"
+            render_report_list(update_ui=True)
+
+        sort_btn.on_click = toggle_sort
+
+        def render_report_list(update_ui=False):
+            q = search_q[0].strip().lower()
+            self.body_area.controls.clear()
+            if cur_tab == "products":
+                items = [
+                    r for r in prod_rows
+                    if (sel_cat[0] == "All" or cat_map.get(r[0], "Other") == sel_cat[0])
+                    and (not q or q in r[0].lower() or q in cat_map.get(r[0], "").lower())
+                ]
+                items.sort(key=lambda x: x[2] if sort_by[0] == "amt" else x[1], reverse=True)
+                if not items:
+                    self.body_area.controls.append(self._empty_state_card(ft.Icons.BAR_CHART_ROUNDED, "No Matching Products" if (q or sel_cat[0] != "All") else f"No Delivered Sales in {target_month}", "Try clearing filters or confirm delivery from Orders screen."))
+                else:
+                    denom = gross_sales if gross_sales > 0 else 1.0
+                    for idx, (pname, qty, amt) in enumerate(items, 1):
+                        p_cat = cat_map.get(pname, "Other")
+                        p_profit = (amt or 0.0) - ((qty or 0) * cost_map.get(pname, 0.0))
+                        share_pct = min(1.0, max(0.0, (amt or 0.0) / denom))
+                        share_int = int(round(share_pct * 100))
+                        prof_col = self.theme["ACCENT"] if p_profit >= 0 else self.theme["DANGER"]
+                        self.body_area.controls.append(
+                            ft.Container(
+                                margin=ft.margin.symmetric(horizontal=15, vertical=3),
+                                padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                                bgcolor=self.theme["CARD_BG"],
+                                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                                border_radius=10,
+                                content=ft.Row(
+                                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    spacing=8,
+                                    controls=[
+                                        rank_pill(idx),
+                                        ft.Column(
+                                            spacing=3,
+                                            expand=True,
+                                            controls=[
+                                                ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                                ft.Text(f"{p_cat} • {share_int}% share", size=9.5, color=self.theme["TEXT_MUTED"]),
+                                                ft.ProgressBar(value=share_pct, height=4, border_radius=4, color=self.theme["SECONDARY"], bgcolor=self.theme["BTN_NEUTRAL"]),
+                                            ],
+                                        ),
+                                        ft.Column(
+                                            spacing=1,
+                                            horizontal_alignment=ft.CrossAxisAlignment.END,
+                                            controls=[
+                                                ft.Text(f"{qty} pcs | ৳{amt:,.0f}", size=12, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                                                ft.Text(f"Profit: ৳{p_profit:,.0f}", size=10, weight=ft.FontWeight.W_600, color=prof_col),
+                                            ],
+                                        ),
+                                    ],
+                                ),
+                            )
+                        )
             else:
-                for idx, (pname, qty, amt) in enumerate(prod_rows, 1):
-                    self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=9), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Text(f"{qty} pcs | ৳{amt:,.0f}", size=12.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
-        else:
-            if not shop_rows:
-                self.body_area.controls.append(self._empty_state_card(ft.Icons.STORE_ROUNDED, f"No Shop Sales in {target_month}", "Delivered shop orders will appear ranked here."))
-            else:
-                for idx, (sname, d_cnt, s_qty, s_net) in enumerate(shop_rows, 1):
-                    self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), self._shop_avatar(sname, size=30), ft.Column(spacing=1, expand=True, controls=[ft.Text(sname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{d_cnt} orders • {s_qty} pcs", size=10.5, color=self.theme["TEXT_MUTED"])]), ft.Text(f"৳ {max(0.0, s_net):,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
+                items = [r for r in shop_rows if not q or q in r[0].lower()]
+                items.sort(key=lambda x: (x[3] or 0.0) if sort_by[0] == "amt" else (x[2] or 0), reverse=True)
+                if not items:
+                    self.body_area.controls.append(self._empty_state_card(ft.Icons.STORE_ROUNDED, "No Matching Shops" if q else f"No Shop Sales in {target_month}", "Delivered shop orders will appear ranked here."))
+                else:
+                    for idx, (sname, d_cnt, s_qty, s_net) in enumerate(items, 1):
+                        self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), self._shop_avatar(sname, size=30), ft.Column(spacing=1, expand=True, controls=[ft.Text(sname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{d_cnt} orders • {s_qty} pcs", size=10.5, color=self.theme["TEXT_MUTED"])]), ft.Text(f"৳ {max(0.0, s_net):,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
+            if update_ui:
+                self.page.update()
+
+        def on_report_search(ev):
+            search_q[0] = ev.control.value
+            render_report_list(update_ui=True)
+
+        rep_search_tf = ft.TextField(hint_text="Search product..." if cur_tab == "products" else "Search shop...", prefix_icon=ft.Icons.SEARCH, bgcolor=self.theme["CARD_BG"], border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=11.5, height=32, expand=True, content_padding=ft.padding.symmetric(horizontal=8, vertical=0), on_change=on_report_search)
+        filter_box = ft.Container(
+            margin=ft.margin.symmetric(horizontal=15, vertical=3),
+            content=ft.Column(
+                spacing=5,
+                controls=[
+                    ft.Row(spacing=6, controls=[rep_search_tf, sort_btn]),
+                    cat_chips_row if (cur_tab == "products" and all_cats) else ft.Container(),
+                ],
+            ),
+        )
+        rebuild_cat_chips()
+        self.frozen_top.controls.extend([top_bar, summary_card, tab_bar, filter_box, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+        render_report_list(update_ui=False)
         self.page.update()
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone="", preset_amount="", preset_note="", lock_shop=False):
         sel_type = [default_type]
