@@ -98,16 +98,16 @@ class HomeReportMixin:
                             expand=True,
                             controls=[
                                 ft.Text(title, size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
-                                ft.Text(val_txt, size=14, weight=ft.FontWeight.BOLD, color=val_col, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ft.Text(val_txt, size=13.5, weight=ft.FontWeight.BOLD, color=val_col, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ],
                         ),
                         ft.Container(
-                            width=30,
-                            height=30,
-                            border_radius=9,
+                            width=28,
+                            height=28,
+                            border_radius=8,
                             bgcolor=bg_d if self.is_dark_mode else bg_l,
                             alignment=ft.alignment.center,
-                            content=ft.Icon(icon_name, size=16, color=icon_fg),
+                            content=ft.Icon(icon_name, size=15, color=icon_fg),
                         ),
                     ],
                 ),
@@ -125,11 +125,14 @@ class HomeReportMixin:
                     controls=[
                         ft.Row(
                             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             controls=[
-                                ft.Text(f"{label_txt}: ৳ {cur_v:,.0f} / ৳ {tgt_v:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                                ft.Text(f"{label_txt}: ৳ {cur_v:,.0f} / ৳ {tgt_v:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
                                 ft.Container(
-                                    padding=ft.padding.symmetric(horizontal=7, vertical=1),
+                                    width=44,
+                                    padding=ft.padding.symmetric(vertical=2),
                                     border_radius=8,
+                                    alignment=ft.alignment.center,
                                     bgcolor=pill_bg_d if self.is_dark_mode else pill_bg_l,
                                     content=ft.Text(f"{pct_int}%", size=10.5, weight=ft.FontWeight.BOLD, color=bar_col),
                                 ),
@@ -162,7 +165,7 @@ class HomeReportMixin:
                                 expand=True,
                                 controls=[
                                     ft.Text("Top Item Today", size=9.5, color=self.theme["TEXT_MUTED"]),
-                                    ft.Text(top_item_str, size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Text(top_item_str, size=10.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                                 ],
                             ),
                             ft.Container(width=1, height=24, bgcolor=self.theme["BORDER_COLOR"]),
@@ -171,7 +174,7 @@ class HomeReportMixin:
                                 expand=True,
                                 controls=[
                                     ft.Text("Last Order Shop", size=9.5, color=self.theme["TEXT_MUTED"]),
-                                    ft.Text(last_shop_str, size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Text(last_shop_str, size=10.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                                 ],
                             ),
                         ],
@@ -218,7 +221,7 @@ class HomeReportMixin:
                             stat_card("Total Target", f"৳ {monthly_target:,.0f}", self.theme["TEXT_DARK"], ft.Icons.TRACK_CHANGES_ROUNDED, "#4F46E5", "#E0E7FF", "#1E1B4B"),
                         ],
                     ),
-                    target_bar_card("Today's Target", today_ordered, daily_target, daily_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
+                    target_bar_card("Today's Target", today_ordered, daily_target, daily_pct, self.theme["ACCENT"], "#D1FAE5", "#064E3B"),
                     target_bar_card("Monthly Target", total_sales, monthly_target, month_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
                     highlights_card,
                     new_order_btn,

@@ -187,6 +187,7 @@ class UIHelpersMixin:
             actions=[ft.TextButton("OK", on_click=close_dlg)],
         )
         self._open_overlay(dlg)
+
     def show_confirm_dialog(self, title, message, on_yes, yes_color=None):
         def handle_yes(e):
             self._close_dialog(dlg)
@@ -207,7 +208,6 @@ class UIHelpersMixin:
             ],
         )
         self._open_overlay(dlg)
-
     def open_date_picker(self, current_date_str, on_select_callback):
         try:
             dt = datetime.strptime(current_date_str, "%Y-%m-%d")
@@ -222,6 +222,7 @@ class UIHelpersMixin:
             chosen = (datetime.now() - timedelta(days=days_ago)).strftime("%Y-%m-%d")
             self._close_dialog(dlg, update_ui=False)
             on_select_callback(chosen)
+
         def apply_custom(ev):
             try:
                 y = int(yr_tf.value.strip())
@@ -291,6 +292,7 @@ class UIHelpersMixin:
 
         def close_dlg(ev):
             self._close_dialog(dlg)
+
         dlg = ft.AlertDialog(
             title_padding=ft.padding.only(left=16, right=16, top=12, bottom=4),
             content_padding=ft.padding.symmetric(horizontal=16, vertical=8),
@@ -314,7 +316,6 @@ class UIHelpersMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Apply", bgcolor=self.theme["PRIMARY"], color="white", on_click=apply_custom)],
         )
         self._open_overlay(dlg)
-
     def show_login_screen(self, e=None):
         self.is_logged_in = False
         self.nav_bar.controls.clear()
@@ -401,18 +402,22 @@ class UIHelpersMixin:
 
         switch_pill.on_click = on_toggle_login
         cur_m_target = self.get_monthly_total_target()
+        if cur_m_target > 0:
+            target_str = str(int(cur_m_target)) if cur_m_target.is_integer() else f"{cur_m_target:.2f}".rstrip("0").rstrip(".")
+        else:
+            target_str = ""
         field_fill = "#0F172A" if self.is_dark_mode else "#FFFFFF"
-        total_target_tf = ft.TextField(label="Total Target's (৳)", value=f"{cur_m_target:g}" if cur_m_target > 0 else "", bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, keyboard_type=ft.KeyboardType.NUMBER, text_size=12.5, height=38, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+        total_target_tf = ft.TextField(label="Total Target (৳)", value=target_str, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, keyboard_type=ft.KeyboardType.NUMBER, text_size=12.5, height=38, expand=True, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
+
         def save_total_target(ev):
             try:
                 t_val = max(0.0, float(total_target_tf.value.strip() or "0"))
                 self.set_monthly_total_target(t_val)
                 self._close_dialog(dlg, update_ui=False)
                 self.show_home_screen()
-                self.show_snack(f"Total Target's set to ৳ {t_val:,.0f}!")
+                self.show_snack(f"Total Target set to ৳ {t_val:,.0f}!")
             except Exception:
                 self.show_snack("Enter a valid amount!", is_error=True)
-
         old_pass_tf = ft.TextField(label="Old Password *", password=True, can_reveal_password=True, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         new_user_tf = ft.TextField(label="New Username *", value=cur_user, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         new_pass_tf = ft.TextField(label="New Password *", password=True, can_reveal_password=True, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12.5, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
@@ -434,6 +439,7 @@ class UIHelpersMixin:
 
         def close_dlg(ev):
             self._close_dialog(dlg)
+
         def tinted_btn(label, icon_name, fg, bg_l, bg_d, fn):
             return ft.Container(
                 expand=True,
