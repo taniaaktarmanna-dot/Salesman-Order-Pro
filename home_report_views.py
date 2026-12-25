@@ -411,16 +411,19 @@ class HomeReportMixin:
                 ],
             ),
         )
+        inactive_tab_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
+        inactive_tab_fg = "#93C5FD" if self.is_dark_mode else "#1E3A8A"
         tab_bar = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=3,
-            bgcolor=self.theme["BTN_NEUTRAL"],
+            bgcolor=self.theme["CARD_BG"],
+            border=ft.border.all(1, self.theme["BORDER_COLOR"]),
             border_radius=10,
             content=ft.Row(
                 spacing=4,
                 controls=[
-                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7), border_radius=8, bgcolor=self.theme["PRIMARY"] if cur_tab == "products" else "transparent", alignment=ft.alignment.center, on_click=lambda e: self.show_monthly_report_screen(target_month, "products"), content=ft.Text("Total Selling products", size=11.5, weight=ft.FontWeight.BOLD, color="white" if cur_tab == "products" else self.theme["TEXT_DARK"])),
-                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7), border_radius=8, bgcolor=self.theme["PRIMARY"] if cur_tab == "shops" else "transparent", alignment=ft.alignment.center, on_click=lambda e: self.show_monthly_report_screen(target_month, "shops"), content=ft.Text("Total Orders Shop", size=11.5, weight=ft.FontWeight.BOLD, color="white" if cur_tab == "shops" else self.theme["TEXT_DARK"])),
+                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7), border_radius=8, bgcolor=self.theme["PRIMARY"] if cur_tab == "products" else inactive_tab_bg, alignment=ft.alignment.center, on_click=lambda e: self.show_monthly_report_screen(target_month, "products"), content=ft.Text("Total Sales Products", size=11.5, weight=ft.FontWeight.BOLD, color="white" if cur_tab == "products" else inactive_tab_fg)),
+                    ft.Container(expand=True, padding=ft.padding.symmetric(vertical=7), border_radius=8, bgcolor=self.theme["PRIMARY"] if cur_tab == "shops" else inactive_tab_bg, alignment=ft.alignment.center, on_click=lambda e: self.show_monthly_report_screen(target_month, "shops"), content=ft.Text("Total Orders Shop", size=11.5, weight=ft.FontWeight.BOLD, color="white" if cur_tab == "shops" else inactive_tab_fg)),
                 ],
             ),
         )
