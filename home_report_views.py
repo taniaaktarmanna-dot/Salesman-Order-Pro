@@ -147,7 +147,8 @@ class HomeReportMixin:
             border=ft.border.all(1, self.theme["BORDER_COLOR"]),
             border_radius=10,
             content=ft.Column(
-                spacing=3,
+                tight=True,
+                spacing=4,
                 controls=[
                     ft.Row(
                         spacing=5,
@@ -160,7 +161,7 @@ class HomeReportMixin:
                         spacing=4,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            ft.Text("Top Item Today :", size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
+                            ft.Text("• Top Item Today →", size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
                             ft.Text(top_item_str, size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                         ],
                     ),
@@ -168,7 +169,7 @@ class HomeReportMixin:
                         spacing=4,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
-                            ft.Text("Last Order Shop:", size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
+                            ft.Text("• Last Order Shop →", size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
                             ft.Text(last_shop_str, size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                         ],
                     ),
@@ -194,7 +195,6 @@ class HomeReportMixin:
                 ],
             ),
         )
-
         top_section = ft.Container(
             padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
@@ -248,7 +248,6 @@ class HomeReportMixin:
                     ],
                 ),
             )
-
         menu_grid = ft.Container(
             expand=True,
             padding=ft.padding.only(left=15, right=15, top=8, bottom=10),
