@@ -537,23 +537,80 @@ class ShopOrderMixin:
         self.page.update()
     def show_category_products_page(self, category_name):
         self.clear_body()
-        cart_count = sum(item["qty"] for item in self.cart)
-        top_cart_txt = ft.Text(f"Cart: {cart_count} pcs", size=14, weight=ft.FontWeight.BOLD, color="white")
-        top_bar = ft.Container(bgcolor=self.theme["SECONDARY"], padding=ft.padding.symmetric(horizontal=14, vertical=6), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._back_btn(self.show_order_screen, bg="white", fg="#1E3A8A"), top_cart_txt]))
-        cat_hdr = ft.Container(padding=ft.padding.symmetric(horizontal=14, vertical=8), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(f"Category: {category_name}", size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text("Green cards are added to cart", size=11, color=self.theme["TEXT_MUTED"])]), ft.ElevatedButton("Done ✓", bgcolor=self.theme["PRIMARY"], color="white", on_click=self.show_order_screen)]))
-        self.frozen_top.controls.extend([top_bar, cat_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
-
         products = [(r[0], r[1], r[2]) for r in self.cached_products if r[3] == category_name]
+        cart_count = sum(item["qty"] for item in self.cart)
+        cart_total_amt = sum(item["total"] for item in self.cart)
+
+        pill_bg = "#064E3B" if self.is_dark_mode else "#DCFCE7"
+        top_cart_txt = ft.Text(f"Cart: {cart_count} pcs", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
+        top_cart_pill = ft.Container(
+            padding=ft.padding.symmetric(horizontal=10, vertical=4),
+            border_radius=12,
+            bgcolor=pill_bg,
+            border=ft.border.all(1, self.theme["ACCENT"]),
+            content=top_cart_txt,
+        )
+        cat_hdr = ft.Container(
+            padding=ft.padding.only(left=14, right=14, top=8, bottom=6),
+            content=ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=8,
+                controls=[
+                    self._back_btn(self.show_order_screen),
+                    ft.Column(
+                        spacing=1,
+                        expand=True,
+                        controls=[
+                            ft.Text(category_name, size=16, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                            ft.Text(f"{len(products)} items", size=10.5, color=self.theme["TEXT_MUTED"]),
+                        ],
+                    ),
+                    top_cart_pill,
+                ],
+            ),
+        )
+        self.frozen_top.controls.extend([cat_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
+        bot_summary_txt = ft.Text(f"Cart: {cart_count} pcs • ৳ {cart_total_amt:,.0f}", size=13.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
+        bot_sub_txt = ft.Text(f"Category: {category_name}", size=10, color=self.theme["TEXT_MUTED"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+        self.floating_bottom.controls.append(
+            ft.Container(
+                bgcolor=self.theme["CARD_BG"],
+                border=ft.border.only(top=ft.BorderSide(1, self.theme["BORDER_COLOR"])),
+                border_radius=ft.border_radius.only(top_left=12, top_right=12),
+                padding=ft.padding.symmetric(horizontal=14, vertical=6),
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    controls=[
+                        ft.Column(spacing=1, expand=True, controls=[bot_summary_txt, bot_sub_txt]),
+                        ft.Container(
+                            bgcolor="#059669",
+                            border_radius=8,
+                            padding=ft.padding.symmetric(horizontal=16, vertical=8),
+                            on_click=self.show_order_screen,
+                            content=ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.CHECK_CIRCLE, color="white", size=15), ft.Text("Done", color="white", size=13, weight=ft.FontWeight.BOLD)]),
+                        ),
+                    ],
+                ),
+            )
+        )
         cart_lookup = {item["name"]: item["qty"] for item in self.cart}
+        price_pill_bg = "#1E3A8A" if self.is_dark_mode else "#EFF6FF"
+        price_pill_fg = "#93C5FD" if self.is_dark_mode else "#1D4ED8"
+        plus_bg = "#064E3B" if self.is_dark_mode else "#DCFCE7"
 
         for pid, name, price in products:
             current_qty = cart_lookup.get(name, 0)
             is_sel = current_qty > 0
-            qty_tf = ft.TextField(value=str(current_qty), width=50, height=34, text_size=14, text_align=ft.TextAlign.CENTER, keyboard_type=ft.KeyboardType.NUMBER, content_padding=ft.padding.symmetric(horizontal=2, vertical=2), bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["ACCENT"] if is_sel else self.theme["BORDER_COLOR"])
-            card_box = ft.Container(margin=ft.margin.symmetric(horizontal=14, vertical=3), padding=10, bgcolor=self.theme["HIGHLIGHT_BG"] if is_sel else self.theme["CARD_BG"], border=ft.border.all(1.5 if is_sel else 1, self.theme["ACCENT"] if is_sel else self.theme["BORDER_COLOR"]), border_radius=6)
+            qty_tf = ft.TextField(value=str(current_qty), width=46, height=32, text_size=13.5, text_align=ft.TextAlign.CENTER, keyboard_type=ft.KeyboardType.NUMBER, content_padding=ft.padding.symmetric(horizontal=2, vertical=2), bgcolor=self.theme["ENTRY_BG"], border_color=self.theme["ACCENT"] if is_sel else self.theme["BORDER_COLOR"], border_radius=8)
+            sub_amt_txt = ft.Text(f"= ৳ {current_qty * price:,.0f}" if is_sel else "", size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
+            card_box = ft.Container(margin=ft.margin.symmetric(horizontal=14, vertical=3), padding=ft.padding.symmetric(horizontal=11, vertical=8), bgcolor=self.theme["HIGHLIGHT_BG"] if is_sel else self.theme["CARD_BG"], border=ft.border.all(1.5 if is_sel else 1, self.theme["ACCENT"] if is_sel else self.theme["BORDER_COLOR"]), border_radius=10)
 
-            def make_handlers(p_name, p_price, q_control, c_box, init_sel):
+            def make_handlers(p_name, p_price, q_control, s_txt, c_box, init_sel):
                 state = {"sel": init_sel}
+
                 def sync_ui(new_v):
                     sel = new_v > 0
                     if sel != state["sel"]:
@@ -561,10 +618,15 @@ class ShopOrderMixin:
                         c_box.bgcolor = self.theme["HIGHLIGHT_BG"] if sel else self.theme["CARD_BG"]
                         c_box.border = ft.border.all(1.5 if sel else 1, self.theme["ACCENT"] if sel else self.theme["BORDER_COLOR"])
                         q_control.border_color = self.theme["ACCENT"] if sel else self.theme["BORDER_COLOR"]
+                    s_txt.value = f"= ৳ {new_v * p_price:,.0f}" if sel else ""
                     self.set_cart_exact_qty(p_name, p_price, new_v, refresh_ui=False)
-                    top_cart_txt.value = f"Cart: {sum(i['qty'] for i in self.cart)} pcs"
+                    tot_q = sum(i["qty"] for i in self.cart)
+                    tot_a = sum(i["total"] for i in self.cart)
+                    top_cart_txt.value = f"Cart: {tot_q} pcs"
+                    bot_summary_txt.value = f"Cart: {tot_q} pcs • ৳ {tot_a:,.0f}"
                     c_box.update()
                     top_cart_txt.update()
+                    bot_summary_txt.update()
                 def on_minus(e):
                     try:
                         cur = int(q_control.value.strip() or "0")
@@ -593,9 +655,18 @@ class ShopOrderMixin:
 
                 return on_minus, on_plus, on_type
 
-            minus_fn, plus_fn, type_fn = make_handlers(name, price, qty_tf, card_box, is_sel)
+            minus_fn, plus_fn, type_fn = make_handlers(name, price, qty_tf, sub_amt_txt, card_box, is_sel)
             qty_tf.on_change = type_fn
-            card_box.content = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(name, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"Price: ৳ {price:,.2f}", size=11, color=self.theme["TEXT_MUTED"])]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=minus_fn), qty_tf, ft.IconButton(icon=ft.Icons.ADD, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=plus_fn)])])
+            price_pill = ft.Container(padding=ft.padding.symmetric(horizontal=7, vertical=1.5), border_radius=6, bgcolor=price_pill_bg, content=ft.Text(f"৳ {price:,.0f}", size=11, weight=ft.FontWeight.BOLD, color=price_pill_fg))
+            card_box.content = ft.Row(
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                spacing=6,
+                controls=[
+                    ft.Column(spacing=4, expand=True, controls=[ft.Text(name, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=2, overflow=ft.TextOverflow.ELLIPSIS), ft.Row(spacing=6, controls=[price_pill, sub_amt_txt])]),
+                    ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=16, width=32, height=32, bgcolor=self.theme["BTN_NEUTRAL"], on_click=minus_fn), qty_tf, ft.IconButton(icon=ft.Icons.ADD, icon_size=16, icon_color=self.theme["ACCENT"], bgcolor=plus_bg, width=32, height=32, on_click=plus_fn)]),
+                ],
+            )
             self.body_area.controls.append(card_box)
         self.page.update()
 
