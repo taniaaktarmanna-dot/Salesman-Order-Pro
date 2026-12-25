@@ -14,28 +14,34 @@ class HomeReportMixin:
             padding=ft.padding.only(left=15, right=15, top=6, bottom=4),
             content=ft.Row(
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 controls=[
                     ft.Column(
-                        spacing=0,
+                        spacing=1,
                         controls=[
-                            ft.Text("DASHBOARD", size=19, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                            ft.Text(
+                                "Dashboard",
+                                size=21,
+                                weight=ft.FontWeight.W_800,
+                                color="#F8FAFC" if self.is_dark_mode else "#0F172A",
+                            ),
                             ft.Text(f"Date: {today}", size=11, color=self.theme["TEXT_MUTED"]),
                         ],
                     ),
                     ft.Row(
-                        spacing=0,
+                        spacing=2,
                         controls=[
                             ft.IconButton(
-                                icon=ft.Icons.WB_SUNNY if self.is_dark_mode else ft.Icons.NIGHTLIGHT_ROUND,
+                                icon=ft.Icons.LIGHT_MODE_OUTLINED if self.is_dark_mode else ft.Icons.DARK_MODE_OUTLINED,
                                 icon_color="#FBBF24" if self.is_dark_mode else "#1E3A8A",
-                                icon_size=23,
+                                icon_size=22,
                                 tooltip="Theme",
                                 on_click=self.toggle_dark_mode,
                             ),
                             ft.IconButton(
-                                icon=ft.Icons.SETTINGS,
+                                icon=ft.Icons.SETTINGS_OUTLINED,
                                 icon_color="#60A5FA" if self.is_dark_mode else "#1E3A8A",
-                                icon_size=23,
+                                icon_size=22,
                                 tooltip="Admin Settings",
                                 on_click=self.open_settings_dialog,
                             ),
@@ -67,37 +73,46 @@ class HomeReportMixin:
 
         self.cursor.execute("SELECT shop_name FROM orders WHERE order_date=? ORDER BY id DESC LIMIT 1", (today,))
         last_shop_row = self.cursor.fetchone()
-        last_shop_str = last_shop_row[0] if last_shop_row else "No orders yet"
+        if last_shop_row:
+            l_shop = last_shop_row[0]
+            self.cursor.execute("SELECT COALESCE(SUM(total_price), 0), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? AND shop_name=?", (today, l_shop))
+            l_sub, l_disc = self.cursor.fetchone()
+            l_net = max(0.0, (l_sub or 0.0) - (l_disc or 0.0))
+            last_shop_str = f"{l_shop} (৳{l_net:,.0f})"
+        else:
+            last_shop_str = "No orders yet"
         def stat_card(title, val_txt, val_col, icon_name, icon_fg, bg_l, bg_d):
             return ft.Container(
                 expand=True,
                 bgcolor=self.theme["CARD_BG"],
                 border=ft.border.all(1, self.theme["BORDER_COLOR"]),
                 border_radius=12,
-                padding=ft.padding.symmetric(horizontal=10, vertical=8),
+                padding=ft.padding.symmetric(horizontal=9, vertical=8),
                 content=ft.Row(
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=4,
                     controls=[
                         ft.Column(
                             spacing=2,
                             expand=True,
                             controls=[
                                 ft.Text(title, size=10.5, weight=ft.FontWeight.W_600, color=self.theme["TEXT_MUTED"]),
-                                ft.Text(val_txt, size=15.5, weight=ft.FontWeight.BOLD, color=val_col, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ft.Text(val_txt, size=14, weight=ft.FontWeight.BOLD, color=val_col, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ],
                         ),
                         ft.Container(
-                            width=34,
-                            height=34,
-                            border_radius=10,
+                            width=30,
+                            height=30,
+                            border_radius=9,
                             bgcolor=bg_d if self.is_dark_mode else bg_l,
                             alignment=ft.alignment.center,
-                            content=ft.Icon(icon_name, size=18, color=icon_fg),
+                            content=ft.Icon(icon_name, size=16, color=icon_fg),
                         ),
                     ],
                 ),
             )
+
         def target_bar_card(label_txt, cur_v, tgt_v, pct_v, bar_col, pill_bg_l, pill_bg_d):
             pct_int = int(round(pct_v * 100))
             return ft.Container(
@@ -147,7 +162,7 @@ class HomeReportMixin:
                                 expand=True,
                                 controls=[
                                     ft.Text("Top Item Today", size=9.5, color=self.theme["TEXT_MUTED"]),
-                                    ft.Text(top_item_str, size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Text(top_item_str, size=11, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                                 ],
                             ),
                             ft.Container(width=1, height=24, bgcolor=self.theme["BORDER_COLOR"]),
@@ -156,7 +171,7 @@ class HomeReportMixin:
                                 expand=True,
                                 controls=[
                                     ft.Text("Last Order Shop", size=9.5, color=self.theme["TEXT_MUTED"]),
-                                    ft.Text(last_shop_str, size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Text(last_shop_str, size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                                 ],
                             ),
                         ],
@@ -164,8 +179,9 @@ class HomeReportMixin:
                 ],
             ),
         )
-        btn_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
-        btn_fg = "#34D399" if self.is_dark_mode else "#059669"
+
+        btn_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
+        btn_fg = "#60A5FA" if self.is_dark_mode else "#1D4ED8"
         new_order_btn = ft.Container(
             height=42,
             bgcolor=btn_bg,
@@ -182,6 +198,7 @@ class HomeReportMixin:
                 ],
             ),
         )
+
         top_section = ft.Container(
             padding=ft.padding.symmetric(horizontal=15),
             content=ft.Column(
@@ -198,11 +215,11 @@ class HomeReportMixin:
                         spacing=8,
                         controls=[
                             stat_card("Today's SKU", f"{t_pcs} pcs ({t_sku})", "#D97706", ft.Icons.SHOPPING_BAG_ROUNDED, "#D97706", "#FEF3C7", "#451A03"),
-                            stat_card("Total Target's", f"৳ {monthly_target:,.0f}", self.theme["TEXT_DARK"], ft.Icons.TRACK_CHANGES_ROUNDED, "#4F46E5", "#E0E7FF", "#1E1B4B"),
+                            stat_card("Total Target", f"৳ {monthly_target:,.0f}", self.theme["TEXT_DARK"], ft.Icons.TRACK_CHANGES_ROUNDED, "#4F46E5", "#E0E7FF", "#1E1B4B"),
                         ],
                     ),
-                    target_bar_card("Today's Targets", today_ordered, daily_target, daily_pct, self.theme["ACCENT"], "#D1FAE5", "#064E3B"),
-                    target_bar_card("This Month Target's", total_sales, monthly_target, month_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
+                    target_bar_card("Today's Target", today_ordered, daily_target, daily_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
+                    target_bar_card("Monthly Target", total_sales, monthly_target, month_pct, self.theme["SECONDARY"], "#DBEAFE", "#1E3A8A"),
                     highlights_card,
                     new_order_btn,
                 ],
@@ -235,6 +252,7 @@ class HomeReportMixin:
                     ],
                 ),
             )
+
         menu_grid = ft.Container(
             expand=True,
             padding=ft.padding.only(left=15, right=15, top=8, bottom=10),
@@ -304,6 +322,7 @@ class HomeReportMixin:
             FROM delivered_orders WHERE order_date LIKE ? GROUP BY shop_name ORDER BY net_s DESC
         """, (f"{target_month}%", f"{target_month}%"))
         shop_rows = self.cursor.fetchall()
+
         def print_monthly_report(e=None):
             if not prod_rows:
                 self.show_snack(f"No delivered orders found in {target_month}!", is_error=True)
@@ -340,6 +359,7 @@ class HomeReportMixin:
                 ],
             ),
         )
+
         def mini_stat(lbl, val, col):
             pill_bg = "#0F172A" if self.is_dark_mode else "#F8FAFC"
             return ft.Container(
@@ -357,6 +377,7 @@ class HomeReportMixin:
                     ],
                 ),
             )
+
         summary_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=11,
@@ -386,6 +407,7 @@ class HomeReportMixin:
                 ],
             ),
         )
+
         tab_bar = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=4),
             padding=3,
@@ -401,6 +423,7 @@ class HomeReportMixin:
         )
 
         self.frozen_top.controls.extend([top_bar, summary_card, tab_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
+
         def rank_pill(idx):
             colors = {1: ("#D97706", "#FEF3C7"), 2: ("#475569", "#E2E8F0"), 3: ("#B45309", "#FFEDD5")}
             fg, bg = colors.get(idx, (self.theme["TEXT_MUTED"], self.theme["BG_COLOR"]))
@@ -419,7 +442,6 @@ class HomeReportMixin:
                 for idx, (sname, d_cnt, s_qty, s_net) in enumerate(shop_rows, 1):
                     self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, spacing=8, controls=[rank_pill(idx), self._shop_avatar(sname, size=30), ft.Column(spacing=1, expand=True, controls=[ft.Text(sname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{d_cnt} orders • {s_qty} pcs", size=10.5, color=self.theme["TEXT_MUTED"])]), ft.Text(f"৳ {max(0.0, s_net):,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])])))
         self.page.update()
-
     def open_due_entry_dialog(self, default_type="DUE", preset_shop="", preset_phone="", preset_amount="", preset_note="", lock_shop=False):
         sel_type = [default_type]
         is_busy = [False]
@@ -428,6 +450,7 @@ class HomeReportMixin:
         tf_amt = ft.TextField(hint_text="Amount (৳) *", value=preset_amount, keyboard_type=ft.KeyboardType.NUMBER, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=13, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         tf_note = ft.TextField(hint_text="Note (যেমন: চাল ও তেলের বাকি)", value=preset_note, bgcolor=field_fill, border_color=self.theme["BORDER_COLOR"], border_radius=8, text_size=12, height=38, content_padding=ft.padding.symmetric(horizontal=10, vertical=4))
         suggest_box = ft.Column(spacing=2)
+
         def on_shop_type(ev):
             if lock_shop:
                 return
@@ -487,6 +510,7 @@ class HomeReportMixin:
             self._close_dialog(dlg, update_ui=False)
             self.show_due_khata_screen()
             self.show_snack("বাকি এন্ট্রি সেভ হয়েছে!" if sel_type[0] == "DUE" else "জমা এন্ট্রি সেভ হয়েছে!")
+
         def close_dlg(ev):
             self._close_dialog(dlg)
 
@@ -500,7 +524,6 @@ class HomeReportMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), save_btn],
         )
         self._open_overlay(dlg)
-
     def show_due_khata_screen(self, e=None):
         self.clear_body()
         self.cursor.execute("SELECT shop_name, MAX(COALESCE(shop_phone, '')), SUM(CASE WHEN entry_type='DUE' THEN amount ELSE 0 END) as tot_due, SUM(CASE WHEN entry_type='PAID' THEN amount ELSE 0 END) as tot_paid FROM due_ledger GROUP BY shop_name ORDER BY (tot_due - tot_paid) DESC, MAX(id) DESC")
