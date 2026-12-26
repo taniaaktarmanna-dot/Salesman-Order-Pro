@@ -1,7 +1,6 @@
 import flet as ft
 from datetime import datetime
 
-
 class MemoGodownMixin:
     def _get_pending_delivery_dates(self):
         today_str = datetime.now().strftime("%Y-%m-%d")
@@ -23,11 +22,10 @@ class MemoGodownMixin:
 
     def _open_pending_deliveries_dialog(self, pending_rows):
         def close_dlg(ev):
-            dlg.open = False
-            self.page.update()
+            self._close_dialog(dlg)
 
         def jump_to_date(d_str):
-            dlg.open = False
+            self._close_dialog(dlg)
             self.show_orders_list_screen(d_str)
         rows_col = ft.Column(spacing=5, scroll=ft.ScrollMode.AUTO, height=210)
         for p_date, s_cnt in pending_rows:
@@ -73,21 +71,26 @@ class MemoGodownMixin:
         self._open_overlay(dlg)
     def confirm_day_delivery(self, target_date):
         today_str = datetime.now().strftime("%Y-%m-%d")
-        if target_date.strip() >= today_str:
+        clean_date = target_date.strip()
+        if clean_date >= today_str:
             self.show_snack("আজকের অর্ডার আজকে ডেলিভারি কনফার্ম করা যাবে না! রাত ১২:০০ AM-এর পর থেকে কনফার্ম করতে পারবেন।", is_error=True)
+            return
+
+        self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE DATE(TRIM(order_date))=DATE(?)", (clean_date,))
+        if (self.cursor.fetchone()[0] or 0) > 0:
+            self.show_snack(f"Delivery already completed for {clean_date}!")
             return
 
         self.cursor.execute(
             "SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, TRIM(order_date), COALESCE(discount, 0) FROM orders WHERE DATE(TRIM(order_date))=DATE(?)",
-            (target_date.strip(),),
+            (clean_date,),
         )
         rows = self.cursor.fetchall()
         if not rows:
-            self.show_snack(f"No orders found on {target_date} to deliver!", is_error=True)
+            self.show_snack(f"No orders found on {clean_date} to deliver!", is_error=True)
             return
 
         def do_deliver():
-            self.cursor.execute("DELETE FROM delivered_orders WHERE DATE(TRIM(order_date))=DATE(?)", (target_date.strip(),))
             self.cursor.executemany(
                 """
                 INSERT INTO delivered_orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount)
@@ -96,12 +99,12 @@ class MemoGodownMixin:
                 rows,
             )
             self.conn.commit()
-            self.show_orders_list_screen(target_date)
-            self.show_snack(f"Delivery confirmed for {target_date}! Added to Monthly Sales.")
+            self.show_orders_list_screen(clean_date)
+            self.show_snack(f"Delivery confirmed for {clean_date}! Added to Monthly Sales.")
 
         self.show_confirm_dialog(
             "Confirm Delivery",
-            f"Confirm delivery of all listed orders on {target_date}? This will update Monthly Report & Total Sales.",
+            f"Confirm delivery of all listed orders on {clean_date}? This will update Monthly Report & Total Sales.",
             do_deliver,
             yes_color=self.theme["ACCENT"],
         )
@@ -178,7 +181,6 @@ class MemoGodownMixin:
             (target_date,),
         )
         shops = self.cursor.fetchall()
-        day_net_total = sum(max(0.0, (r[1] or 0.0) - (r[3] or 0.0)) for r in shops)
         self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE DATE(TRIM(order_date))=DATE(?)", (target_date,))
         is_delivered = (self.cursor.fetchone()[0] or 0) > 0
 
@@ -202,14 +204,6 @@ class MemoGodownMixin:
                 ),
             )
 
-        day_tot_bg = "#064E3B" if self.is_dark_mode else "#DCFCE7"
-        day_tot_pill = ft.Container(
-            bgcolor=day_tot_bg,
-            border_radius=8,
-            padding=ft.padding.symmetric(horizontal=7, vertical=1.5),
-            content=ft.Text(f"৳ {day_net_total:,.0f}", size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
-        ) if shops else ft.Container()
-
         if is_delivered:
             deliv_bg = self.theme["ACCENT"]
         elif target_date >= today_str:
@@ -227,14 +221,7 @@ class MemoGodownMixin:
                         spacing=2,
                         expand=True,
                         controls=[
-                            ft.Row(
-                                spacing=6,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                controls=[
-                                    ft.Text(f"Total Orders ({len(shops)})", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
-                                    day_tot_pill,
-                                ],
-                            ),
+                            ft.Text(f"Total Orders ({len(shops)})", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ft.Row(
                                 spacing=6,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -250,7 +237,7 @@ class MemoGodownMixin:
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         controls=[
                             ft.IconButton(icon=ft.Icons.CALENDAR_TODAY, icon_color="white", bgcolor=self.theme["SECONDARY"], icon_size=16, width=32, height=32, padding=0, tooltip=f"Select Date ({target_date})", on_click=lambda e, d=target_date: self.open_date_picker(d, lambda nd: self.show_orders_list_screen(nd))),
-                            ft.IconButton(icon=ft.Icons.LOCAL_SHIPPING_ROUNDED, icon_color="white", bgcolor=deliv_bg, icon_size=16, width=32, height=32, padding=0, tooltip="Confirm Delivery (Next day onwards)", on_click=lambda e, d=target_date: self.confirm_day_delivery(d)),
+                            ft.IconButton(icon=ft.Icons.LOCAL_SHIPPING_ROUNDED, icon_color="white", bgcolor=deliv_bg, icon_size=16, width=32, height=32, padding=0, tooltip="Delivery Completed" if is_delivered else "Confirm Delivery (Next day onwards)", on_click=lambda e, d=target_date: self.confirm_day_delivery(d)),
                             ft.IconButton(icon=ft.Icons.PRINT, icon_color="white", bgcolor=self.theme["PRIMARY"], icon_size=16, width=32, height=32, padding=0, tooltip="Print All Memos", on_click=lambda e, d=target_date: self.print_all_memos_for_date(d)),
                         ],
                     ),
@@ -327,8 +314,7 @@ class MemoGodownMixin:
 
         def on_done_click(ev):
             if qty_inputs == existing_map:
-                dlg.open = False
-                self.page.update()
+                self._close_dialog(dlg)
                 return
             price_map = {r[1]: r[2] for r in self.cached_products}
             for pname, new_q in qty_inputs.items():
@@ -344,7 +330,7 @@ class MemoGodownMixin:
                     pprice = price_map.get(pname, 0.0)
                     self.cursor.execute("INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (shop_name, shop_phone, shop_addr, pname, new_q, new_q * pprice, target_date.strip(), cur_disc))
             self.conn.commit()
-            dlg.open = False
+            self._close_dialog(dlg)
             self.show_shop_order_details(shop_name, target_date)
             self.show_snack("Memo items updated!")
 

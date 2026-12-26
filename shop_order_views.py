@@ -2,7 +2,6 @@ import flet as ft
 import sqlite3
 from datetime import datetime
 
-
 class ShopOrderMixin:
     def open_edit_shop_dialog(self, sid, cur_name, cur_phone, cur_addr, cur_area=""):
         e_name = ft.TextField(label="SHOP NAME", value=cur_name, text_size=14)
@@ -510,7 +509,7 @@ class ShopOrderMixin:
                 row_btns.append(
                     ft.Container(
                         expand=True,
-                        height=82,
+                        height=98,
                         padding=6,
                         bgcolor=self.theme["HIGHLIGHT_BG"] if is_cat_sel else self.theme["CARD_BG"],
                         border=ft.border.all(1.6 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
@@ -525,7 +524,7 @@ class ShopOrderMixin:
                 row_btns.append(ft.Container(expand=True))
             cat_rows.append(ft.Row(spacing=8, controls=row_btns))
 
-        self.body_area.controls.append(ft.Container(padding=ft.padding.only(left=14, right=14, top=5, bottom=5), content=ft.Column(spacing=8, controls=cat_rows)))
+        self.body_area.controls.append(ft.Container(padding=ft.padding.only(left=14, right=14, top=6, bottom=6), content=ft.Column(spacing=8, controls=cat_rows)))
         self.page.update()
     def show_category_products_page(self, category_name):
         self.clear_body()
