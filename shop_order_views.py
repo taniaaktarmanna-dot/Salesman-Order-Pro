@@ -38,7 +38,6 @@ class ShopOrderMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Update", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes)],
         )
         self._open_overlay(dlg)
-
     def show_manage_shops_screen(self, e=None):
         self.clear_body()
         field_fill = "#0F172A" if self.is_dark_mode else "#F8FAFC"
@@ -73,7 +72,6 @@ class ShopOrderMixin:
             on_click=save_shop,
             content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=5, controls=[ft.Icon(ft.Icons.ADD_BUSINESS_ROUNDED, color="white", size=16), ft.Text("Save Shop", color="white", size=13, weight=ft.FontWeight.BOLD)]),
         )
-
         form_card = ft.Container(
             margin=ft.margin.symmetric(horizontal=15, vertical=3),
             padding=9,
@@ -118,7 +116,6 @@ class ShopOrderMixin:
                     self.body_area.controls.append(ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=ft.padding.symmetric(horizontal=10, vertical=8), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[self._shop_avatar(name, size=34), ft.Column(spacing=2, expand=True, controls=[ft.Row(spacing=5, controls=[ft.Text(name, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), area_pill]), ft.Text(f"{phone or 'No phone'} • {addr or 'No address'}", size=10.5, color=self.theme["TEXT_MUTED"])]), ft.Row(spacing=5, controls=[ft.Container(width=30, height=30, border_radius=8, bgcolor=edit_bg, alignment=ft.alignment.center, tooltip="Edit Shop", on_click=lambda e, i=sid, n=name, p=phone, a=addr, ar=area or "": self.open_edit_shop_dialog(i, n, p, a, ar), content=ft.Icon(ft.Icons.EDIT_ROUNDED, color=edit_fg, size=15)), ft.Container(width=30, height=30, border_radius=8, bgcolor=del_bg, alignment=ft.alignment.center, tooltip="Delete Shop", on_click=lambda e, i=sid: self.delete_shop(i), content=ft.Icon(ft.Icons.DELETE_OUTLINE_ROUNDED, color=self.theme["DANGER"], size=16))])])))
             if update_ui:
                 self.page.update()
-
         def on_shop_search_change(ev):
             shop_search_q[0] = ev.control.value
             render_shops_list(update_ui=True)
@@ -128,6 +125,7 @@ class ShopOrderMixin:
         self.frozen_top.controls.extend([top_nav, form_card, list_hdr, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
         render_shops_list(update_ui=False)
         self.page.update()
+
     def _filter_shops_by_area(self, area_name):
         self.selected_area_filter = area_name
         self.show_manage_shops_screen()
@@ -163,7 +161,6 @@ class ShopOrderMixin:
             dlg.open = False
             self.show_manage_products_screen()
             self.show_snack("Product updated successfully!")
-
         def close_dlg(ev):
             dlg.open = False
             self.page.update()
@@ -177,6 +174,7 @@ class ShopOrderMixin:
             actions=[ft.TextButton("Cancel", on_click=close_dlg), ft.ElevatedButton("Update", bgcolor=self.theme["ACCENT"], color="white", on_click=save_changes)],
         )
         self._open_overlay(dlg)
+
     def show_manage_products_screen(self, e=None):
         self.clear_body()
         field_fill = "#0F172A" if self.is_dark_mode else "#F8FAFC"
@@ -202,7 +200,6 @@ class ShopOrderMixin:
             self.refresh_memory_cache()
             self.show_manage_products_screen()
             self.show_snack("Product added!")
-
         save_prod_btn = ft.Container(height=36, bgcolor=self.theme["ACCENT"], border_radius=8, alignment=ft.alignment.center, on_click=save_prod, content=ft.Row(alignment=ft.MainAxisAlignment.CENTER, spacing=5, controls=[ft.Icon(ft.Icons.ADD_BOX_ROUNDED, color="white", size=16), ft.Text("Save Product", color="white", size=13, weight=ft.FontWeight.BOLD)]))
         form_card = ft.Container(margin=ft.margin.symmetric(horizontal=15, vertical=3), padding=9, bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=10, content=ft.Column(spacing=6, controls=[p_name, ft.Row(spacing=6, controls=[p_price, p_cost]), p_cat, save_prod_btn]))
         all_prods = self.cached_products
@@ -423,7 +420,6 @@ class ShopOrderMixin:
                 q_tf.on_change = t_fn
                 search_results_col.controls.append(ft.Container(padding=ft.padding.symmetric(horizontal=8, vertical=5), bgcolor=self.theme["HIGHLIGHT_BG"] if is_selected else self.theme["CARD_BG"], border=ft.border.all(1.5 if is_selected else 1, self.theme["ACCENT"] if is_selected else self.theme["SECONDARY"]), border_radius=8, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, expand=True, controls=[ft.Text(pname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{pcat} | ৳{pprice:,.0f}", size=10, color=self.theme["TEXT_MUTED"])]), ft.Row(spacing=3, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=15, width=28, height=28, bgcolor=self.theme["BTN_NEUTRAL"], on_click=m_fn), q_tf, ft.IconButton(icon=ft.Icons.ADD, icon_size=15, width=28, height=28, bgcolor=self.theme["BTN_NEUTRAL"], on_click=p_fn)])])))
             self.page.update()
-
         prod_search_tf = ft.TextField(hint_text="Search Products", prefix_icon=ft.Icons.SEARCH, bgcolor=self.theme["CARD_BG"], border_color=self.theme["SECONDARY"], border_radius=10, text_size=12.5, height=34, content_padding=ft.padding.symmetric(horizontal=10, vertical=2), on_change=on_product_search)
         cat_lbl_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         sel_pill_bg = "#064E3B" if self.is_dark_mode else "#DCFCE7"
@@ -440,6 +436,7 @@ class ShopOrderMixin:
         self.frozen_top.controls.append(top_panel)
         self.refresh_order_categories_and_bar()
         self.page.update()
+
     def refresh_order_categories_and_bar(self):
         self.body_area.controls.clear()
         self.floating_bottom.controls.clear()
@@ -451,7 +448,6 @@ class ShopOrderMixin:
 
         net_total_txt = ft.Text(f"Net: ৳ {net_total:,.0f}", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])
         sub_info_txt = ft.Text(f"Sub: ৳{sub_total:,.0f} • {total_items} pcs", size=9.5, color=self.theme["TEXT_MUTED"])
-
         def on_discount_change(ev):
             raw = ev.control.value.strip()
             try:
@@ -508,28 +504,28 @@ class ShopOrderMixin:
                 item_cnt = cat_total_items.get(c_name, 0)
                 c_icon, c_fg, c_bg_l, c_bg_d = self._get_category_style(c_name)
                 box_bg = "#065F46" if (is_cat_sel and self.is_dark_mode) else ("#D1FAE5" if is_cat_sel else (c_bg_d if self.is_dark_mode else c_bg_l))
-                icon_box = ft.Container(width=30, height=30, border_radius=8, bgcolor=box_bg, alignment=ft.alignment.center, content=ft.Icon(c_icon, size=16, color=self.theme["ACCENT"] if is_cat_sel else c_fg))
+                icon_box = ft.Container(width=28, height=28, border_radius=8, bgcolor=box_bg, alignment=ft.alignment.center, content=ft.Icon(c_icon, size=15, color=self.theme["ACCENT"] if is_cat_sel else c_fg))
                 cnt_lbl = f"{item_cnt} item" if item_cnt == 1 else f"{item_cnt} items"
-                badge_ctrl = ft.Container(padding=ft.padding.symmetric(horizontal=8, vertical=2), border_radius=10, bgcolor=self.theme["ACCENT"], content=ft.Text(f"{sel_pcs} pcs added", size=10, weight=ft.FontWeight.BOLD, color="white")) if is_cat_sel else ft.Text(cnt_lbl, size=10.5, color=self.theme["TEXT_MUTED"])
+                badge_ctrl = ft.Container(padding=ft.padding.symmetric(horizontal=8, vertical=1.5), border_radius=10, bgcolor=self.theme["ACCENT"], content=ft.Text(f"{sel_pcs} pcs added", size=9.5, weight=ft.FontWeight.BOLD, color="white")) if is_cat_sel else ft.Text(cnt_lbl, size=10, color=self.theme["TEXT_MUTED"])
                 row_btns.append(
                     ft.Container(
                         expand=True,
-                        height=105,
-                        padding=8,
+                        height=82,
+                        padding=6,
                         bgcolor=self.theme["HIGHLIGHT_BG"] if is_cat_sel else self.theme["CARD_BG"],
                         border=ft.border.all(1.6 if is_cat_sel else 1, self.theme["ACCENT"] if is_cat_sel else self.theme["BORDER_COLOR"]),
                         border_radius=12,
                         shadow=ft.BoxShadow(blur_radius=4, color="#0A000000", offset=ft.Offset(0, 1)),
                         alignment=ft.alignment.center,
                         on_click=lambda ev, c=c_name: self.show_category_products_page(c),
-                        content=ft.Column(spacing=4, alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[icon_box, ft.Text(c_name, size=14.5, weight=ft.FontWeight.W_700, color=cat_name_fg, text_align=ft.TextAlign.CENTER, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS), badge_ctrl]),
+                        content=ft.Column(spacing=3, alignment=ft.MainAxisAlignment.CENTER, horizontal_alignment=ft.CrossAxisAlignment.CENTER, controls=[icon_box, ft.Text(c_name, size=14, weight=ft.FontWeight.W_700, color=cat_name_fg, text_align=ft.TextAlign.CENTER, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS), badge_ctrl]),
                     )
                 )
             if len(row_btns) == 1:
                 row_btns.append(ft.Container(expand=True))
-            cat_rows.append(ft.Row(spacing=10, controls=row_btns))
+            cat_rows.append(ft.Row(spacing=8, controls=row_btns))
 
-        self.body_area.controls.append(ft.Container(padding=ft.padding.only(left=14, right=14, top=8, bottom=10), content=ft.Column(spacing=10, controls=cat_rows)))
+        self.body_area.controls.append(ft.Container(padding=ft.padding.only(left=14, right=14, top=5, bottom=5), content=ft.Column(spacing=8, controls=cat_rows)))
         self.page.update()
     def show_category_products_page(self, category_name):
         self.clear_body()
@@ -650,7 +646,6 @@ class ShopOrderMixin:
                     sync_ui(new_v)
 
                 return on_minus, on_plus, on_type
-
             minus_fn, plus_fn, type_fn = make_handlers(name, price, qty_tf, sub_amt_txt, card_box, is_sel)
             qty_tf.on_change = type_fn
             price_pill = ft.Container(padding=ft.padding.symmetric(horizontal=7, vertical=1.5), border_radius=6, bgcolor=price_pill_bg, content=ft.Text(f"৳ {price:,.0f}", size=11, weight=ft.FontWeight.BOLD, color=price_pill_fg))
