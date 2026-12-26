@@ -7,14 +7,15 @@ class MemoGodownMixin:
         today_str = datetime.now().strftime("%Y-%m-%d")
         self.cursor.execute(
             """
-            SELECT o.order_date, COUNT(DISTINCT o.shop_name)
+            SELECT TRIM(o.order_date), COUNT(DISTINCT o.shop_name)
             FROM orders o
-            WHERE o.order_date < ?
+            WHERE DATE(TRIM(o.order_date)) < DATE(?)
               AND NOT EXISTS (
-                  SELECT 1 FROM delivered_orders d WHERE d.order_date = o.order_date
+                  SELECT 1 FROM delivered_orders d
+                  WHERE DATE(TRIM(d.order_date)) = DATE(TRIM(o.order_date))
               )
-            GROUP BY o.order_date
-            ORDER BY o.order_date ASC
+            GROUP BY DATE(TRIM(o.order_date))
+            ORDER BY DATE(TRIM(o.order_date)) ASC
             """,
             (today_str,),
         )
@@ -28,7 +29,6 @@ class MemoGodownMixin:
         def jump_to_date(d_str):
             dlg.open = False
             self.show_orders_list_screen(d_str)
-
         rows_col = ft.Column(spacing=5, scroll=ft.ScrollMode.AUTO, height=210)
         for p_date, s_cnt in pending_rows:
             rows_col.controls.append(
@@ -73,13 +73,13 @@ class MemoGodownMixin:
         self._open_overlay(dlg)
     def confirm_day_delivery(self, target_date):
         today_str = datetime.now().strftime("%Y-%m-%d")
-        if target_date >= today_str:
-            self.show_snack("আজকের অর্ডার আজকে ডেলিভারি কনফার্ম করা যাবে না! আগামীকাল থেকে কনফার্ম করতে পারবেন।", is_error=True)
+        if target_date.strip() >= today_str:
+            self.show_snack("আজকের অর্ডার আজকে ডেলিভারি কনফার্ম করা যাবে না! রাত ১২:০০ AM-এর পর থেকে কনফার্ম করতে পারবেন।", is_error=True)
             return
 
         self.cursor.execute(
-            "SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, COALESCE(discount, 0) FROM orders WHERE order_date=?",
-            (target_date,),
+            "SELECT shop_name, shop_phone, shop_address, product_name, quantity, total_price, TRIM(order_date), COALESCE(discount, 0) FROM orders WHERE DATE(TRIM(order_date))=DATE(?)",
+            (target_date.strip(),),
         )
         rows = self.cursor.fetchall()
         if not rows:
@@ -87,7 +87,7 @@ class MemoGodownMixin:
             return
 
         def do_deliver():
-            self.cursor.execute("DELETE FROM delivered_orders WHERE order_date=?", (target_date,))
+            self.cursor.execute("DELETE FROM delivered_orders WHERE DATE(TRIM(order_date))=DATE(?)", (target_date.strip(),))
             self.cursor.executemany(
                 """
                 INSERT INTO delivered_orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount)
@@ -105,10 +105,9 @@ class MemoGodownMixin:
             do_deliver,
             yes_color=self.theme["ACCENT"],
         )
-
     def delete_shop_memo(self, shop_name, target_date):
         def do_del():
-            self.cursor.execute("DELETE FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            self.cursor.execute("DELETE FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)", (shop_name, target_date.strip()))
             self.conn.commit()
             self.show_orders_list_screen(target_date)
             self.show_snack(f"Memo for {shop_name} deleted!")
@@ -121,8 +120,8 @@ class MemoGodownMixin:
 
     def print_all_memos_for_date(self, target_date):
         self.cursor.execute(
-            "SELECT DISTINCT shop_name FROM orders WHERE order_date=? ORDER BY id ASC",
-            (target_date,),
+            "SELECT DISTINCT shop_name FROM orders WHERE DATE(TRIM(order_date))=DATE(?) ORDER BY id ASC",
+            (target_date.strip(),),
         )
         shops = [r[0] for r in self.cursor.fetchall()]
         if not shops:
@@ -132,8 +131,8 @@ class MemoGodownMixin:
         all_receipts = []
         for sname in shops:
             self.cursor.execute(
-                "SELECT product_name, quantity, total_price, shop_phone, shop_address, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?",
-                (sname, target_date),
+                "SELECT product_name, quantity, total_price, shop_phone, shop_address, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)",
+                (sname, target_date.strip()),
             )
             items = self.cursor.fetchall()
             if not items:
@@ -143,7 +142,6 @@ class MemoGodownMixin:
             s_sub = sum(x[2] for x in items)
             s_disc = max(x[5] for x in items)
             s_net = max(0.0, s_sub - s_disc)
-
             block = [
                 "================================",
                 "EasyOrder",
@@ -165,22 +163,23 @@ class MemoGodownMixin:
 
         final_print_text = "\n\n".join(all_receipts) + "\n\n\n"
         self.send_to_bluetooth_printer(final_print_text, title="Print All Memos")
+
     def show_orders_list_screen(self, selected_date=None):
         if isinstance(selected_date, str):
-            self.orders_filter_date = selected_date
+            self.orders_filter_date = selected_date.strip()
 
         self.clear_body()
         self.update_nav_bar("Orders")
-        target_date = self.orders_filter_date
+        target_date = self.orders_filter_date.strip()
         today_str = datetime.now().strftime("%Y-%m-%d")
 
         self.cursor.execute(
-            "SELECT shop_name, SUM(total_price), COUNT(id), MAX(COALESCE(discount, 0)) FROM orders WHERE order_date=? GROUP BY shop_name ORDER BY id DESC",
+            "SELECT shop_name, SUM(total_price), COUNT(id), MAX(COALESCE(discount, 0)) FROM orders WHERE DATE(TRIM(order_date))=DATE(?) GROUP BY shop_name ORDER BY id DESC",
             (target_date,),
         )
         shops = self.cursor.fetchall()
-
-        self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE order_date=?", (target_date,))
+        day_net_total = sum(max(0.0, (r[1] or 0.0) - (r[3] or 0.0)) for r in shops)
+        self.cursor.execute("SELECT COUNT(*) FROM delivered_orders WHERE DATE(TRIM(order_date))=DATE(?)", (target_date,))
         is_delivered = (self.cursor.fetchone()[0] or 0) > 0
 
         pending_rows = self._get_pending_delivery_dates()
@@ -190,12 +189,26 @@ class MemoGodownMixin:
             p_fg = "#FBBF24" if self.is_dark_mode else "#B45309"
             pending_badge = ft.Container(
                 bgcolor=p_bg,
-                border=ft.border.all(1, self.theme["WARNING"]),
+                border=ft.border.all(1.2, self.theme["WARNING"]),
                 border_radius=10,
-                padding=ft.padding.symmetric(horizontal=7, vertical=1),
+                padding=ft.padding.symmetric(horizontal=7, vertical=1.5),
                 on_click=lambda e, pr=pending_rows: self._open_pending_deliveries_dialog(pr),
-                content=ft.Text(f"Pending {len(pending_rows)}", size=10, weight=ft.FontWeight.BOLD, color=p_fg),
+                content=ft.Row(
+                    spacing=3,
+                    controls=[
+                        ft.Icon(ft.Icons.SCHEDULE_ROUNDED, size=11, color=p_fg),
+                        ft.Text(f"Pending {len(pending_rows)}", size=10, weight=ft.FontWeight.BOLD, color=p_fg),
+                    ],
+                ),
             )
+
+        day_tot_bg = "#064E3B" if self.is_dark_mode else "#DCFCE7"
+        day_tot_pill = ft.Container(
+            bgcolor=day_tot_bg,
+            border_radius=8,
+            padding=ft.padding.symmetric(horizontal=7, vertical=1.5),
+            content=ft.Text(f"৳ {day_net_total:,.0f}", size=11, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+        ) if shops else ft.Container()
 
         if is_delivered:
             deliv_bg = self.theme["ACCENT"]
@@ -203,7 +216,6 @@ class MemoGodownMixin:
             deliv_bg = self.theme["TEXT_MUTED"]
         else:
             deliv_bg = self.theme["WARNING"]
-
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
             padding=ft.padding.symmetric(horizontal=14, vertical=8),
@@ -215,7 +227,14 @@ class MemoGodownMixin:
                         spacing=2,
                         expand=True,
                         controls=[
-                            ft.Text(f"Total Orders ({len(shops)})", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                            ft.Row(
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                controls=[
+                                    ft.Text(f"Total Orders ({len(shops)})", size=14.5, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]),
+                                    day_tot_pill,
+                                ],
+                            ),
                             ft.Row(
                                 spacing=6,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -238,7 +257,6 @@ class MemoGodownMixin:
                 ],
             ),
         )
-
         self.frozen_top.controls.extend([hdr_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
 
         if not shops:
@@ -269,13 +287,12 @@ class MemoGodownMixin:
                 )
             )
         self.page.update()
-
     def _open_add_item_to_memo_dialog(self, shop_name, shop_phone, shop_addr, target_date, cur_disc):
         if not self.cached_products:
             self.show_info_dialog("No Products", "Add products from Manage Products first!")
             return
 
-        self.cursor.execute("SELECT product_name, quantity FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+        self.cursor.execute("SELECT product_name, quantity FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)", (shop_name, target_date.strip()))
         existing_map = {r[0]: (r[1] or 0) for r in self.cursor.fetchall()}
         qty_inputs = dict(existing_map)
         search_q = [""]
@@ -304,7 +321,6 @@ class MemoGodownMixin:
                     q_tf.on_change = make_qty_handler(pname, q_tf)
                     list_col.controls.append(ft.Container(padding=ft.padding.symmetric(horizontal=8, vertical=6), bgcolor=self.theme["BG_COLOR"], border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=1, expand=True, controls=[ft.Text(pname, size=12, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), ft.Text(f"{pcat} | ৳{pprice:,.0f}", size=10, color=self.theme["TEXT_MUTED"])]), q_tf])))
             self.page.update()
-
         def on_s_change(ev):
             search_q[0] = ev.control.value
             rebuild_list()
@@ -320,13 +336,13 @@ class MemoGodownMixin:
                 if new_q == old_q:
                     continue
                 if new_q <= 0:
-                    self.cursor.execute("DELETE FROM orders WHERE shop_name=? AND order_date=? AND product_name=?", (shop_name, target_date, pname))
+                    self.cursor.execute("DELETE FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?) AND product_name=?", (shop_name, target_date.strip(), pname))
                 elif old_q > 0:
                     pprice = price_map.get(pname, 0.0)
-                    self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE shop_name=? AND order_date=? AND product_name=?", (new_q, new_q * pprice, shop_name, target_date, pname))
+                    self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?) AND product_name=?", (new_q, new_q * pprice, shop_name, target_date.strip(), pname))
                 else:
                     pprice = price_map.get(pname, 0.0)
-                    self.cursor.execute("INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (shop_name, shop_phone, shop_addr, pname, new_q, new_q * pprice, target_date, cur_disc))
+                    self.cursor.execute("INSERT INTO orders (shop_name, shop_phone, shop_address, product_name, quantity, total_price, order_date, discount) VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (shop_name, shop_phone, shop_addr, pname, new_q, new_q * pprice, target_date.strip(), cur_disc))
             self.conn.commit()
             dlg.open = False
             self.show_shop_order_details(shop_name, target_date)
@@ -338,8 +354,8 @@ class MemoGodownMixin:
         self._open_overlay(dlg)
     def show_shop_order_details(self, shop_name, order_date=None):
         self.clear_body()
-        target_date = order_date or self.orders_filter_date
-        self.cursor.execute("SELECT id, product_name, quantity, total_price, shop_phone, shop_address, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+        target_date = (order_date or self.orders_filter_date).strip()
+        self.cursor.execute("SELECT id, product_name, quantity, total_price, shop_phone, shop_address, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)", (shop_name, target_date))
         items = self.cursor.fetchall()
         if not items:
             self.show_orders_list_screen(target_date)
@@ -352,13 +368,12 @@ class MemoGodownMixin:
         disc_sub_txt = ft.Text(f"Sub: ৳{sub_bill:,.0f} • Disc: ৳{disc_bill:,.0f}" if disc_bill > 0 else f"Phone: {shop_phone}", size=10.5, weight=ft.FontWeight.W_500, color=self.theme["TEXT_DARK"])
 
         def send_memo_to_due(ev=None):
-            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)", (shop_name, target_date))
             r = self.cursor.fetchone()
             cur_n = max(0.0, (r[0] or 0.0) - (r[1] or 0.0)) if r else net_bill
             self.open_due_entry_dialog(default_type="DUE", preset_shop=shop_name, preset_phone="" if shop_phone == "N/A" else shop_phone, preset_amount=f"{cur_n:g}", preset_note=f"Order Memo ({target_date})")
-
         def print_single_memo(e=None):
-            self.cursor.execute("SELECT product_name, quantity, total_price, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            self.cursor.execute("SELECT product_name, quantity, total_price, COALESCE(discount, 0) FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)", (shop_name, target_date))
             cur_items = self.cursor.fetchall()
             cur_sub = sum(r[2] for r in cur_items)
             cur_disc = max(r[3] for r in cur_items) if cur_items else 0.0
@@ -374,7 +389,6 @@ class MemoGodownMixin:
         due_tint_bg = "#451A03" if self.is_dark_mode else "#FEF3C7"
         due_tint_fg = "#FBBF24" if self.is_dark_mode else "#B45309"
         top_bar = ft.Container(padding=ft.padding.symmetric(horizontal=16, vertical=4), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER, controls=[self._back_btn(lambda e: self.show_orders_list_screen(target_date)), ft.Row(spacing=7, controls=[ft.Container(height=32, bgcolor=self.theme["ACCENT"], border_radius=8, padding=ft.padding.symmetric(horizontal=10), alignment=ft.alignment.center, on_click=lambda e: self._open_add_item_to_memo_dialog(shop_name, shop_phone, shop_addr, target_date, disc_bill), content=ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.ADD_CIRCLE_OUTLINE, color="white", size=14), ft.Text("Add Item", color="white", size=11, weight=ft.FontWeight.BOLD)])), ft.Container(height=32, bgcolor=due_tint_bg, border=ft.border.all(1.2, self.theme["WARNING"]), border_radius=8, padding=ft.padding.symmetric(horizontal=10), alignment=ft.alignment.center, on_click=send_memo_to_due, content=ft.Row(spacing=4, controls=[ft.Icon(ft.Icons.ACCOUNT_BALANCE_WALLET_OUTLINED, color=due_tint_fg, size=14), ft.Text("Send to Due", color=due_tint_fg, size=11, weight=ft.FontWeight.BOLD)]))])]))
-
         shop_hdr_fg = "#60A5FA" if self.is_dark_mode else self.theme["PRIMARY"]
         call_bg = "#064E3B" if self.is_dark_mode else "#D1FAE5"
         print_bg = "#1E3A8A" if self.is_dark_mode else "#DBEAFE"
@@ -386,8 +400,14 @@ class MemoGodownMixin:
         for oid, pname, qty, tprice, _, _, _ in items:
             unit_price = (tprice / qty) if qty > 0 else 0
             qty_txt = ft.Text(str(qty), size=14, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], width=28, text_align=ft.TextAlign.CENTER)
-            price_txt = ft.Text(f"৳{unit_price:,.0f} x {qty} = ৳{tprice:,.0f}", size=11, color=self.theme["TEXT_MUTED"])
-            row = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=3), padding=ft.padding.symmetric(horizontal=12, vertical=10), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6)
+            price_txt = ft.Row(
+                spacing=4,
+                controls=[
+                    ft.Text(f"৳{unit_price:,.0f} × {qty} =", size=11, color=self.theme["TEXT_MUTED"]),
+                    ft.Text(f"৳{tprice:,.0f}", size=11.5, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                ],
+            )
+            row = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=3), padding=ft.padding.symmetric(horizontal=12, vertical=9), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=8)
 
             def make_memo_row_handlers(item_id, u_price, q_ctrl, p_ctrl, r_ctrl):
                 sel_state = {"marked": False}
@@ -401,10 +421,9 @@ class MemoGodownMixin:
 
             t_fn, m_fn, p_fn = make_memo_row_handlers(oid, unit_price, qty_txt, price_txt, row)
             row.on_click = t_fn
-            row.content = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), price_txt]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=m_fn), qty_txt, ft.IconButton(icon=ft.Icons.ADD, icon_size=18, bgcolor=self.theme["BTN_NEUTRAL"], on_click=p_fn)])])
+            row.content = ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Column(spacing=2, expand=True, controls=[ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"]), price_txt]), ft.Row(spacing=4, controls=[ft.IconButton(icon=ft.Icons.REMOVE, icon_size=16, width=32, height=32, bgcolor=self.theme["BTN_NEUTRAL"], on_click=m_fn), qty_txt, ft.IconButton(icon=ft.Icons.ADD, icon_size=16, width=32, height=32, bgcolor=self.theme["BTN_NEUTRAL"], on_click=p_fn)])])
             self.body_area.controls.append(row)
         self.page.update()
-
     def adjust_saved_item_qty(self, oid, delta, unit_price, qty_txt, price_txt, row_ctrl, shop_name, target_date, memo_total_txt, disc_sub_txt):
         self.cursor.execute("SELECT quantity FROM orders WHERE id=?", (oid,))
         res = self.cursor.fetchone()
@@ -413,7 +432,7 @@ class MemoGodownMixin:
         new_qty = res[0] + delta
 
         def refresh_grand():
-            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND order_date=?", (shop_name, target_date))
+            self.cursor.execute("SELECT SUM(total_price), MAX(COALESCE(discount, 0)) FROM orders WHERE shop_name=? AND DATE(TRIM(order_date))=DATE(?)", (shop_name, target_date.strip()))
             g_row = self.cursor.fetchone()
             if not g_row or g_row[0] is None:
                 self.show_orders_list_screen(target_date)
@@ -439,20 +458,20 @@ class MemoGodownMixin:
         self.cursor.execute("UPDATE orders SET quantity=?, total_price=? WHERE id=?", (new_qty, new_total, oid))
         self.conn.commit()
         qty_txt.value = str(new_qty)
-        price_txt.value = f"৳{unit_price:,.0f} x {new_qty} = ৳{new_total:,.0f}"
+        price_txt.controls[0].value = f"৳{unit_price:,.0f} × {new_qty} ="
+        price_txt.controls[1].value = f"৳{new_total:,.0f}"
         refresh_grand()
-
     def show_summary_screen(self, selected_date=None):
         if isinstance(selected_date, str):
-            self.summary_filter_date = selected_date
+            self.summary_filter_date = selected_date.strip()
 
         self.clear_body()
         self.update_nav_bar("Godown")
-        target_date = self.summary_filter_date
+        target_date = self.summary_filter_date.strip()
 
-        self.cursor.execute("SELECT product_name, SUM(quantity), SUM(total_price) FROM orders WHERE TRIM(order_date)=? GROUP BY product_name ORDER BY product_name", (target_date.strip(),))
+        self.cursor.execute("SELECT product_name, SUM(quantity), SUM(total_price) FROM orders WHERE DATE(TRIM(order_date))=DATE(?) GROUP BY product_name ORDER BY product_name", (target_date,))
         rows = self.cursor.fetchall()
-        self.cursor.execute("SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE TRIM(order_date)=? GROUP BY shop_name)", (target_date.strip(),))
+        self.cursor.execute("SELECT SUM(d) FROM (SELECT MAX(COALESCE(discount, 0)) as d FROM orders WHERE DATE(TRIM(order_date))=DATE(?) GROUP BY shop_name)", (target_date,))
         total_disc = self.cursor.fetchone()[0] or 0.0
 
         def build_summary_print_text():
@@ -474,7 +493,6 @@ class MemoGodownMixin:
                 self.show_snack("No summary data to print!", is_error=True)
                 return
             self.send_to_bluetooth_printer(build_summary_print_text(), title="Print Summary")
-
         hdr_bar = ft.Container(
             bgcolor=self.theme["CARD_BG"],
             padding=ft.padding.symmetric(horizontal=16, vertical=10),
@@ -508,8 +526,32 @@ class MemoGodownMixin:
         tot_bar = ft.Container(bgcolor=self.theme["STRIP_BG"], padding=ft.padding.symmetric(horizontal=16, vertical=10), content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(f"Total Ordered: {total_pcs} pcs ({len(rows)} items)", size=12, weight=ft.FontWeight.BOLD, color=strip_fg, expand=True), ft.Text(f"৳ {grand_total:,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])]))
         self.frozen_top.controls.extend([tot_bar, ft.Divider(height=1, color=self.theme["BORDER_COLOR"])])
 
+        qty_pill_bg = "#1E3A8A" if self.is_dark_mode else "#EFF6FF"
+        qty_pill_fg = "#93C5FD" if self.is_dark_mode else "#1D4ED8"
         for pname, qty, tprice in rows:
-            card = ft.Container(margin=ft.margin.symmetric(horizontal=16, vertical=3), padding=ft.padding.symmetric(horizontal=14, vertical=12), bgcolor=self.theme["CARD_BG"], border=ft.border.all(1, self.theme["BORDER_COLOR"]), border_radius=6, content=ft.Row(alignment=ft.MainAxisAlignment.SPACE_BETWEEN, controls=[ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True), ft.Text(f"{qty or 0} pcs | ৳{tprice or 0.0:,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"])]))
+            qty_badge = ft.Container(
+                bgcolor=qty_pill_bg,
+                border_radius=6,
+                padding=ft.padding.symmetric(horizontal=8, vertical=2),
+                content=ft.Text(f"{qty or 0} pcs", size=11.5, weight=ft.FontWeight.BOLD, color=qty_pill_fg),
+            )
+            card = ft.Container(
+                margin=ft.margin.symmetric(horizontal=16, vertical=3),
+                padding=ft.padding.symmetric(horizontal=14, vertical=10),
+                bgcolor=self.theme["CARD_BG"],
+                border=ft.border.all(1, self.theme["BORDER_COLOR"]),
+                border_radius=8,
+                content=ft.Row(
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=8,
+                    controls=[
+                        ft.Text(pname, size=13, weight=ft.FontWeight.BOLD, color=self.theme["TEXT_DARK"], expand=True),
+                        qty_badge,
+                        ft.Text(f"৳{tprice or 0.0:,.0f}", size=13, weight=ft.FontWeight.BOLD, color=self.theme["ACCENT"]),
+                    ],
+                ),
+            )
             def make_godown_toggle(c_ctrl):
                 state = {"marked": False}
                 def toggle_card(e):
